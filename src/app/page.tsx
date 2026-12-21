@@ -36,6 +36,7 @@ import { TactilePillTabs } from '@/components/ui/tactile-pill-tabs';
 import { AkiomWallDock } from '@/components/ui/akiom-wall-dock';
 import { AGENT_CATEGORIES } from '@/types';
 import { detectAgentCategory } from '@/lib/db';
+import { normalizeCategory, getSimplePtBrDescription } from '@/lib/agent-descriptions';
 
 interface AgentMd {
   id?: number;
@@ -659,34 +660,56 @@ export default function HomePage() {
     return getCategoryMeta(category).largeIcon;
   };
 
+  const normalizedAgents = agents.map((agent) => {
+    const category = normalizeCategory(
+      agent.category || detectAgentCategory(agent.name, agent.content || '')
+    );
+    const localized = getSimplePtBrDescription({
+      name: agent.name,
+      category,
+      whatItDoes: agent.whatItDoes,
+      whenToUse: agent.whenToUse,
+    });
+    return {
+      ...agent,
+      category,
+      whatItDoes: localized.whatItDoes,
+      whenToUse: localized.whenToUse,
+    };
+  });
+
   const categoryCounts: Record<string, number> = {
-    all: agents.length,
-    design: agents.filter((a) => (a.category || 'general') === 'design').length,
-    development: agents.filter((a) => (a.category || 'general') === 'development').length,
-    architecture: agents.filter((a) => (a.category || 'general') === 'architecture').length,
-    security: agents.filter((a) => (a.category || 'general') === 'security').length,
-    data: agents.filter((a) => (a.category || 'general') === 'data').length,
-    orchestration: agents.filter((a) => (a.category || 'general') === 'orchestration').length,
-    general: agents.filter((a) => (a.category || 'general') === 'general').length,
+    all: normalizedAgents.length,
+    design: normalizedAgents.filter((a) => a.category === 'design').length,
+    development: normalizedAgents.filter((a) => a.category === 'development').length,
+    architecture: normalizedAgents.filter((a) => a.category === 'architecture').length,
+    security: normalizedAgents.filter((a) => a.category === 'security').length,
+    data: normalizedAgents.filter((a) => a.category === 'data').length,
+    orchestration: normalizedAgents.filter((a) => a.category === 'orchestration').length,
+    general: normalizedAgents.filter((a) => a.category === 'general').length,
   };
 
   const activeCategoriesCount = Object.keys(categoryCounts).filter(
     (k) => k !== 'all' && categoryCounts[k] > 0
   ).length;
 
-  const filteredAgents = agents.filter((agent) => {
-    const cat = (agent.category || 'general').toLowerCase();
-    const matchesCat = selectedCategory === 'all' || cat === selectedCategory.toLowerCase();
+  const filteredAgents = normalizedAgents.filter((agent) => {
+    const cat = agent.category;
+    const matchesCat =
+      selectedCategory === 'all' || cat === normalizeCategory(selectedCategory);
     if (!matchesCat) return false;
 
     if (!searchQuery.trim()) return true;
     const q = searchQuery.toLowerCase().trim();
+    const catLabel = getCategoryMeta(cat).label.toLowerCase();
     return (
       agent.name.toLowerCase().includes(q) ||
       agent.title.toLowerCase().includes(q) ||
       agent.chatCommand.toLowerCase().includes(q) ||
       (agent.whatItDoes && agent.whatItDoes.toLowerCase().includes(q)) ||
-      (agent.category && agent.category.toLowerCase().includes(q)) ||
+      (agent.whenToUse && agent.whenToUse.toLowerCase().includes(q)) ||
+      cat.includes(q) ||
+      catLabel.includes(q) ||
       (agent.tags && agent.tags.some((t) => t.toLowerCase().includes(q)))
     );
   });
@@ -928,16 +951,11 @@ export default function HomePage() {
           />
         </section>
 
-        {/* PRIMARY INTERACTION SURFACES */}
-        <section
-          className={
-            activeTab === 'all'
-              ? 'grid grid-cols-1 lg:grid-cols-2 gap-6'
-              : 'max-w-2xl mx-auto w-full'
-          }
-        >
-          {/* ACTION 1: SUBIR ARQUIVO .MD */}
-          {(activeTab === 'all' || activeTab === 'upload') && (
+        {/* PRIMARY INTERACTION SURFACES (focused views for Upload & GitHub) */}
+        {activeTab !== 'all' && (
+          <section className="max-w-2xl mx-auto w-full">
+            {/* ACTION 1: SUBIR ARQUIVO .MD */}
+            {activeTab === 'upload' && (
             <div className="glow-card p-6 sm:p-8 flex flex-col justify-between space-y-6">
             <div className="space-y-2">
               <div className="flex items-center gap-2.5 text-cyan-600 dark:text-cyan-400">
@@ -1059,7 +1077,7 @@ export default function HomePage() {
           )}
 
           {/* ACTION 2: SALVAR DE REPOSITÓRIO GITHUB */}
-          {(activeTab === 'all' || activeTab === 'github') && (
+          {activeTab === 'github' && (
             <div className="glow-card p-6 sm:p-8 flex flex-col justify-between space-y-6">
               <div className="space-y-2">
                 <div className="flex items-center gap-2.5 text-emerald-600 dark:text-emerald-400">
@@ -1151,6 +1169,7 @@ export default function HomePage() {
             </div>
           )}
         </section>
+        )}
 
         {/* SECTION: AGENT CARDS WITH CATEGORIES AND SIMPLIFIED DESCRIPTIONS */}
         <section className="space-y-6">
@@ -1200,8 +1219,48 @@ export default function HomePage() {
           </div>
 
           {/* TACTILE CATEGORY FILTER TABS & SEARCH BAR */}
-          <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
-            <div className="overflow-x-auto pb-1 max-w-full">
+          <div className="space-y-3">
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+              <div className="relative flex-1 max-w-md">
+                <Search
+                  className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                  strokeWidth={2}
+                />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Buscar por nome, comando, categoria ou o que faz..."
+                  className="w-full pl-9 pr-8 py-2.5 rounded-full bg-white/80 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-800/80 text-slate-900 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 font-heading text-xs focus:outline-none focus:ring-2 focus:ring-cyan-500 backdrop-blur-xl transition-all"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                    title="Limpar busca"
+                  >
+                    <X className="w-3.5 h-3.5" strokeWidth={2} />
+                  </button>
+                )}
+              </div>
+
+              {(selectedCategory !== 'all' || searchQuery.trim().length > 0) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedCategory('all');
+                    setSearchQuery('');
+                  }}
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full text-xs font-heading font-bold bg-slate-100 dark:bg-slate-900 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-800 hover:border-cyan-500 hover:text-cyan-600 dark:hover:text-cyan-400 transition-colors cursor-pointer shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" strokeWidth={2} />
+                  Limpar filtros
+                </button>
+              )}
+            </div>
+
+            <div className="max-w-full">
               <TactilePillTabs
                 tabs={[
                   {
@@ -1264,29 +1323,6 @@ export default function HomePage() {
                 activeId={selectedCategory}
                 onChange={(id) => setSelectedCategory(id)}
               />
-            </div>
-
-            <div className="relative min-w-[240px] sm:min-w-[280px]">
-              <Search
-                className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                strokeWidth={2}
-              />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Filtrar por nome, comando, tag..."
-                className="w-full pl-9 pr-8 py-2.5 rounded-full bg-white/70 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800/80 text-slate-900 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 font-heading text-xs focus:outline-none focus:ring-2 focus:ring-cyan-500 backdrop-blur-xl transition-all"
-              />
-              {searchQuery && (
-                <button
-                  onClick={() => setSearchQuery('')}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
-                  title="Limpar busca"
-                >
-                  <X className="w-3.5 h-3.5" strokeWidth={2} />
-                </button>
-              )}
             </div>
           </div>
 
