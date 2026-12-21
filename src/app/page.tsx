@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Layers,
   Bot,
@@ -29,6 +29,9 @@ import {
   AlertTriangle,
   HardDrive,
   Search,
+  Languages,
+  Loader2,
+  Lightbulb,
 } from 'lucide-react';
 import { GlassCapsuleButton } from '@/components/ui/glass-capsule-button';
 import { SquircleKpiCard } from '@/components/ui/squircle-kpi-card';
@@ -36,7 +39,12 @@ import { TactilePillTabs } from '@/components/ui/tactile-pill-tabs';
 import { AkiomWallDock } from '@/components/ui/akiom-wall-dock';
 import { AGENT_CATEGORIES } from '@/types';
 import { detectAgentCategory } from '@/lib/db';
-import { normalizeCategory, getSimplePtBrDescription } from '@/lib/agent-descriptions';
+import {
+  normalizeCategory,
+  getSimplePtBrDescription,
+  isLikelyEnglish,
+  cleanMarkdownText,
+} from '@/lib/agent-descriptions';
 
 interface AgentMd {
   id?: number;
@@ -46,12 +54,24 @@ interface AgentMd {
   category?: string;
   whatItDoes: string;
   whenToUse: string;
+  originalTitle?: string;
+  originalWhatItDoes?: string;
+  originalWhenToUse?: string;
+  needsTranslation?: boolean;
+  isTranslated?: boolean;
   tags?: string[];
   content: string;
   chatCommand: string;
   sourceUrl?: string | null;
   license?: string | null;
   database?: string;
+}
+
+interface TranslationCacheEntry {
+  sourceSig: string;
+  title?: string;
+  whatItDoes?: string;
+  whenToUse?: string;
 }
 
 interface DbDetails {
@@ -68,6 +88,7 @@ interface DbDetails {
 }
 
 const STORAGE_KEY = 'antigravity_hub_agents_v4';
+const TRANSLATION_CACHE_KEY = 'antigravity_hub_pt_translations_v1';
 
 export default function HomePage() {
   const [agents, setAgents] = useState<AgentMd[]>([]);
@@ -77,6 +98,10 @@ export default function HomePage() {
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [batchTargetCategory, setBatchTargetCategory] = useState<string>('');
+  const [translationCache, setTranslationCache] = useState<Record<string, TranslationCacheEntry>>({});
+  const [isTranslating, setIsTranslating] = useState(false);
+  const [translatingCount, setTranslatingCount] = useState(0);
+  const attemptedTranslationsRef = useRef<Set<string>>(new Set());
 
   // Upload/Manual State
   const [uploadName, setUploadName] = useState('');
@@ -267,9 +292,137 @@ export default function HomePage() {
   }, []);
 
   useEffect(() => {
+    try {
+      const saved = localStorage.getItem(TRANSLATION_CACHE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed && typeof parsed === 'object') {
+          setTranslationCache(parsed);
+        }
+      }
+    } catch {
+      // ignore
+    }
     fetchAgents();
     checkNeonStatus(false);
   }, [fetchAgents, checkNeonStatus]);
+
+  // Traduz automaticamente títulos e descrições em inglês para pt-BR real e guarda em cache local
+  useEffect(() => {
+    if (agents.length === 0) return;
+
+    let savedCache: Record<string, TranslationCacheEntry> = {};
+    try {
+      const raw = localStorage.getItem(TRANSLATION_CACHE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') savedCache = parsed;
+      }
+    } catch {
+      // ignore
+    }
+
+    const toTranslate = agents
+      .map((agent) => {
+        const cleanName = agent.name.trim().toLowerCase();
+        if (['designer-akiom', 'start', 'img2threejs'].includes(cleanName)) return null;
+
+        const rawTitle = cleanMarkdownText(agent.originalTitle || agent.title || agent.name);
+        const rawWhat = cleanMarkdownText(agent.originalWhatItDoes || agent.whatItDoes || '');
+        const rawWhen = cleanMarkdownText(agent.originalWhenToUse || agent.whenToUse || '');
+        const sourceSig = `${rawTitle}|${rawWhat.slice(0, 80)}|${rawWhen.slice(0, 60)}`;
+        const attemptKey = `${agent.name}::${sourceSig}`;
+
+        const cached = savedCache[agent.name];
+        if (cached && cached.sourceSig === sourceSig) return null;
+        if (attemptedTranslationsRef.current.has(attemptKey)) return null;
+
+        const needs =
+          Boolean(agent.needsTranslation) ||
+          isLikelyEnglish(rawTitle, 'title') ||
+          isLikelyEnglish(rawWhat, 'body') ||
+          isLikelyEnglish(rawWhen, 'body');
+
+        if (!needs) return null;
+
+        return {
+          key: agent.name,
+          attemptKey,
+          sourceSig,
+          title: rawTitle,
+          whatItDoes: rawWhat,
+          whenToUse: rawWhen,
+        };
+      })
+      .filter((item): item is NonNullable<typeof item> => Boolean(item));
+
+    if (toTranslate.length === 0) return;
+
+    for (const item of toTranslate) {
+      attemptedTranslationsRef.current.add(item.attemptKey);
+    }
+
+    let cancelled = false;
+    setIsTranslating(true);
+    setTranslatingCount(toTranslate.length);
+
+    (async () => {
+      try {
+        const res = await fetch('/api/translate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            items: toTranslate.slice(0, 20).map(({ key, title, whatItDoes, whenToUse }) => ({
+              key,
+              title,
+              whatItDoes,
+              whenToUse,
+            })),
+          }),
+        });
+        if (!res.ok || cancelled) return;
+        const data = await res.json();
+        const serverTranslations = data?.translations || {};
+
+        setTranslationCache((prev) => {
+          const next = { ...savedCache, ...prev };
+          let changed = false;
+          for (const item of toTranslate) {
+            const tr = serverTranslations[item.key];
+            if (tr && tr.ok) {
+              next[item.key] = {
+                sourceSig: item.sourceSig,
+                title: tr.title,
+                whatItDoes: tr.whatItDoes,
+                whenToUse: tr.whenToUse,
+              };
+              changed = true;
+            }
+          }
+          if (changed) {
+            try {
+              localStorage.setItem(TRANSLATION_CACHE_KEY, JSON.stringify(next));
+            } catch {
+              // ignore
+            }
+            return next;
+          }
+          return prev;
+        });
+      } catch {
+        // Silencioso: mantém o resumo simples em pt-BR como fallback
+      } finally {
+        if (!cancelled) {
+          setIsTranslating(false);
+          setTranslatingCount(0);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [agents]);
 
   const handleForceInitAndSync = async () => {
     setIsSyncingDb(true);
@@ -660,21 +813,55 @@ export default function HomePage() {
     return getCategoryMeta(category).largeIcon;
   };
 
+  const getAgentOriginalFields = (agent: AgentMd) => {
+    const rawTitle = cleanMarkdownText(agent.originalTitle || agent.title || agent.name);
+    const rawWhat = cleanMarkdownText(agent.originalWhatItDoes || agent.whatItDoes || '');
+    const rawWhen = cleanMarkdownText(agent.originalWhenToUse || agent.whenToUse || '');
+    const sourceSig = `${rawTitle}|${rawWhat.slice(0, 80)}|${rawWhen.slice(0, 60)}`;
+    return { rawTitle, rawWhat, rawWhen, sourceSig };
+  };
+
   const normalizedAgents = agents.map((agent) => {
     const category = normalizeCategory(
       agent.category || detectAgentCategory(agent.name, agent.content || '')
     );
+    const { rawTitle, rawWhat, rawWhen, sourceSig } = getAgentOriginalFields(agent);
+    const cached = translationCache[agent.name];
+    const hasFreshCache = Boolean(cached && cached.sourceSig === sourceSig);
+
     const localized = getSimplePtBrDescription({
       name: agent.name,
+      title: rawTitle,
       category,
-      whatItDoes: agent.whatItDoes,
-      whenToUse: agent.whenToUse,
+      whatItDoes: rawWhat,
+      whenToUse: rawWhen,
     });
+
+    const isKnownCurated = ['designer-akiom', 'start', 'img2threejs'].includes(
+      agent.name.trim().toLowerCase()
+    );
+
     return {
       ...agent,
       category,
-      whatItDoes: localized.whatItDoes,
-      whenToUse: localized.whenToUse,
+      title: isKnownCurated
+        ? localized.title
+        : hasFreshCache && cached?.title
+        ? cached.title
+        : localized.title,
+      whatItDoes: isKnownCurated
+        ? localized.whatItDoes
+        : hasFreshCache && cached?.whatItDoes
+        ? cached.whatItDoes
+        : localized.whatItDoes,
+      whenToUse: isKnownCurated
+        ? localized.whenToUse
+        : hasFreshCache && cached?.whenToUse
+        ? cached.whenToUse
+        : localized.whenToUse,
+      isTranslated:
+        !isKnownCurated &&
+        Boolean(hasFreshCache && (cached?.title || cached?.whatItDoes || cached?.whenToUse)),
     };
   });
 
@@ -1321,46 +1508,59 @@ export default function HomePage() {
                   },
                 ]}
                 activeId={selectedCategory}
-                onChange={(id) => setSelectedCategory(id)}
+                onChange={(id) =>
+                  setSelectedCategory((prev) => (prev === id && id !== 'all' ? 'all' : id))
+                }
               />
             </div>
           </div>
 
-          {/* BATCH MOVE CATEGORY BAR */}
-          {!loading && filteredAgents.length > 0 && (
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3 rounded-2xl bg-slate-100/70 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800/80 backdrop-blur-md">
-              <div className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 font-heading">
-                <Layers className="w-4 h-4 text-cyan-600 dark:text-cyan-400 shrink-0" strokeWidth={2} />
-                <span>
-                  <strong>{filteredAgents.length}</strong> agente{filteredAgents.length !== 1 ? 's' : ''} nesta visualização
-                  {selectedCategory !== 'all' ? ` em "${getCategoryMeta(selectedCategory).label}"` : ''}
+          {/* STATUS & BATCH MOVE BAR */}
+          {!loading && (filteredAgents.length > 0 || isTranslating) && (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-2.5 rounded-2xl bg-slate-100/70 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800/80 backdrop-blur-md">
+              <div className="flex flex-wrap items-center gap-3 text-xs text-slate-700 dark:text-slate-300 font-heading">
+                <span className="inline-flex items-center gap-1.5">
+                  <Layers className="w-4 h-4 text-cyan-600 dark:text-cyan-400 shrink-0" strokeWidth={2} />
+                  <span>
+                    Mostrando <strong>{filteredAgents.length}</strong> de{' '}
+                    <strong>{normalizedAgents.length}</strong> agente{normalizedAgents.length !== 1 ? 's' : ''}
+                    {selectedCategory !== 'all' ? ` em "${getCategoryMeta(selectedCategory).label}"` : ''}
+                  </span>
                 </span>
+                {isTranslating && (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-cyan-500/10 text-cyan-700 dark:text-cyan-300 border border-cyan-500/20 text-[11px] font-bold">
+                    <Loader2 className="w-3 h-3 animate-spin" strokeWidth={2.2} />
+                    Traduzindo {translatingCount} para pt-BR...
+                  </span>
+                )}
               </div>
 
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-heading font-semibold text-slate-500 dark:text-slate-400 shrink-0">
-                  Mover todos para:
-                </span>
-                <select
-                  value={batchTargetCategory}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setBatchTargetCategory(val);
-                    if (val) {
-                      handleBatchMoveCategory(val);
-                      setBatchTargetCategory('');
-                    }
-                  }}
-                  className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 text-xs font-heading font-bold focus:outline-none focus:ring-1 focus:ring-cyan-500 cursor-pointer shadow-xs"
-                >
-                  <option value="">Selecione a Categoria...</option>
-                  {AGENT_CATEGORIES.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              {filteredAgents.length > 0 && (
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-heading font-semibold text-slate-500 dark:text-slate-400 shrink-0">
+                    Mover visíveis:
+                  </span>
+                  <select
+                    value={batchTargetCategory}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setBatchTargetCategory(val);
+                      if (val) {
+                        handleBatchMoveCategory(val);
+                        setBatchTargetCategory('');
+                      }
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 text-xs font-heading font-bold focus:outline-none focus:ring-1 focus:ring-cyan-500 cursor-pointer shadow-xs"
+                  >
+                    <option value="">Escolher categoria...</option>
+                    {AGENT_CATEGORIES.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
             </div>
           )}
 
@@ -1408,143 +1608,143 @@ export default function HomePage() {
               </button>
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
               {filteredAgents.map((agent) => {
                 const isNeonSaved = agent.database === 'Neon PostgreSQL';
                 const catMeta = getCategoryMeta(agent.category);
                 return (
-                  <div
+                  <article
                     key={agent.name}
-                    className="glow-card p-6 flex flex-col justify-between space-y-5 group relative"
+                    className="glow-card p-5 flex flex-col justify-between gap-4 group relative"
                   >
                     <div className="space-y-4">
-                      {/* Header with Icon, Slash Command, Category Badge & Storage Badge */}
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex items-center gap-3">
-                          <div className="w-10 h-10 rounded-2xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-center justify-center shrink-0">
-                            {catMeta.largeIcon}
-                          </div>
-                          <div>
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-mono font-bold bg-cyan-500/10 text-cyan-700 dark:text-cyan-300 border border-cyan-500/25">
-                                {agent.chatCommand}
-                              </span>
-                              <button
-                                onClick={() => setSelectedCategory(agent.category || 'general')}
-                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-heading font-bold border transition-all cursor-pointer hover:scale-105 ${catMeta.badgeClass}`}
-                                title={`Filtrar apenas pela categoria ${catMeta.label}`}
-                              >
-                                {catMeta.icon}
-                                <span>{catMeta.label}</span>
-                              </button>
-                              <span
-                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-heading font-bold border ${
-                                  isNeonSaved
-                                    ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/25'
-                                    : 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/25'
-                                }`}
-                              >
-                                {isNeonSaved ? (
-                                  <Database className="w-2.5 h-2.5" strokeWidth={2.2} />
-                                ) : (
-                                  <HardDrive className="w-2.5 h-2.5" strokeWidth={2.2} />
-                                )}
-                                {isNeonSaved ? 'Neon PostgreSQL' : 'Cache Local'}
-                              </span>
-                            </div>
-                            <h3 className="font-heading font-bold text-base text-slate-900 dark:text-white mt-1 leading-snug">
+                      {/* Topo limpo: Ícone + Título em pt-BR + /comando + Ação de remover */}
+                      <div className="flex items-start gap-3">
+                        <div className="w-11 h-11 rounded-2xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-center justify-center shrink-0 mt-0.5">
+                          {catMeta.largeIcon}
+                        </div>
+
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex items-start justify-between gap-2">
+                            <h3 className="font-heading font-extrabold text-[15px] text-slate-900 dark:text-white leading-snug line-clamp-2">
                               {agent.title}
                             </h3>
+                            <button
+                              type="button"
+                              onClick={() => handleDelete(agent.name)}
+                              className="text-slate-400 hover:text-red-500 opacity-60 group-hover:opacity-100 transition-all p-1 -mt-1 -mr-1 cursor-pointer shrink-0 min-h-[32px] min-w-[32px] flex items-center justify-center rounded-lg hover:bg-red-500/10"
+                              title="Remover agente"
+                              aria-label={`Remover ${agent.name}`}
+                            >
+                              <Trash2 className="w-4 h-4" strokeWidth={2} />
+                            </button>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono text-[11px] font-bold text-cyan-700 dark:text-cyan-400">
+                              {agent.chatCommand}
+                            </span>
+                            <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">
+                              ·
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSelectedCategory(
+                                  selectedCategory === (agent.category || 'general')
+                                    ? 'all'
+                                    : agent.category || 'general'
+                                )
+                              }
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-heading font-bold border transition-colors cursor-pointer ${catMeta.badgeClass}`}
+                              title={`Filtrar por ${catMeta.label}`}
+                            >
+                              {catMeta.icon}
+                              <span>{catMeta.label}</span>
+                            </button>
                           </div>
                         </div>
-
-                        <button
-                          onClick={() => handleDelete(agent.name)}
-                          className="text-slate-400 hover:text-red-500 transition-colors p-1 cursor-pointer"
-                          title="Remover agente"
-                        >
-                          <Trash2 className="w-4 h-4" strokeWidth={2} />
-                        </button>
                       </div>
 
-                      {/* Simplified Description: O Que Faz */}
-                      <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-950/80 border border-slate-200 dark:border-slate-800/80 space-y-1">
-                        <span className="font-heading font-bold text-[10px] uppercase tracking-wider text-cyan-700 dark:text-cyan-400 block">
-                          O Que Este Agente Faz:
-                        </span>
-                        <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
-                          {agent.whatItDoes || agent.content.slice(0, 160)}
+                      {/* Resumo simples e direto: O que faz */}
+                      <p className="text-[13.5px] text-slate-700 dark:text-slate-200 leading-relaxed line-clamp-3">
+                        {agent.whatItDoes}
+                      </p>
+
+                      {/* Quando usar — uma linha discreta e fácil de escanear */}
+                      <div className="flex items-start gap-2 pt-2.5 border-t border-slate-200/70 dark:border-slate-800/70">
+                        <Lightbulb
+                          className="w-3.5 h-3.5 text-amber-500 shrink-0 mt-0.5"
+                          strokeWidth={2.2}
+                        />
+                        <p className="text-xs text-slate-600 dark:text-slate-400 leading-snug line-clamp-2">
+                          <strong className="font-heading font-bold text-slate-700 dark:text-slate-300">
+                            Quando usar:{' '}
+                          </strong>
+                          {agent.whenToUse}
                         </p>
                       </div>
 
-                      {/* When to Use: Quando Chamar */}
-                      <div className="p-3.5 rounded-2xl bg-slate-50/60 dark:bg-slate-950/50 border border-slate-200/80 dark:border-slate-800/60 space-y-1">
-                        <span className="font-heading font-bold text-[10px] uppercase tracking-wider text-amber-700 dark:text-amber-400 block">
-                          Quando Chamar no Chat:
+                      {/* Status discreto (Nuvem / Local + Traduzido) */}
+                      <div className="flex flex-wrap items-center gap-2 text-[10px] font-heading font-semibold text-slate-500 dark:text-slate-400">
+                        <span className="inline-flex items-center gap-1.5">
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full ${
+                              isNeonSaved ? 'bg-emerald-500' : 'bg-amber-500'
+                            }`}
+                          />
+                          {isNeonSaved ? 'Salvo no Neon' : 'Salvo no navegador'}
                         </span>
-                        <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                          {agent.whenToUse ||
-                            'Invoque no chat quando precisar de auxilio especializado.'}
-                        </p>
-                      </div>
-
-                      {/* Tags */}
-                      {agent.tags && agent.tags.length > 0 && (
-                        <div className="flex flex-wrap gap-1.5 pt-1">
-                          {agent.tags.map((t, idx) => (
-                            <span
-                              key={idx}
-                              className="px-2 py-0.5 rounded-md text-[10px] font-heading font-semibold bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-400 border border-slate-200 dark:border-slate-800"
-                            >
-                              {t}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-
-                      {/* Interactive Category Mover */}
-                      <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-100/70 dark:bg-slate-900/70 border border-slate-200/70 dark:border-slate-800/70">
-                        <span className="text-[10px] font-heading font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
-                          <Layers className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400 shrink-0" strokeWidth={2} />
-                          <span>Mover Categoria:</span>
-                        </span>
-                        <select
-                          value={agent.category || 'general'}
-                          onChange={(e) => handleUpdateCategory(agent.name, e.target.value)}
-                          className="text-[11px] font-heading font-bold px-2.5 py-1 rounded-lg bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-cyan-500 cursor-pointer shadow-xs transition-colors"
-                          title="Alterar a categoria deste agente"
-                        >
-                          {AGENT_CATEGORIES.map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.label}
-                            </option>
-                          ))}
-                        </select>
+                        {agent.isTranslated && (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-cyan-500/10 text-cyan-700 dark:text-cyan-300 border border-cyan-500/20">
+                            <Languages className="w-3 h-3" strokeWidth={2} />
+                            pt-BR
+                          </span>
+                        )}
                       </div>
                     </div>
 
-                    {/* Actions Footer */}
-                    <div className="pt-4 border-t border-slate-200 dark:border-slate-800/80 flex items-center justify-between gap-2">
-                      <button
-                        onClick={() => setPreviewAgent(agent)}
-                        className="text-xs font-heading font-bold text-slate-600 dark:text-slate-400 hover:text-cyan-600 dark:hover:text-cyan-400 flex items-center gap-1.5 transition-colors cursor-pointer"
+                    {/* Rodapé limpo em uma única linha */}
+                    <div className="pt-3 border-t border-slate-200/80 dark:border-slate-800/80 flex items-center justify-between gap-2">
+                      <select
+                        value={agent.category || 'general'}
+                        onChange={(e) => handleUpdateCategory(agent.name, e.target.value)}
+                        aria-label={`Categoria de ${agent.name}`}
+                        title="Alterar categoria"
+                        className="min-h-[38px] max-w-[140px] text-[11px] font-heading font-bold px-2.5 py-1.5 rounded-xl bg-slate-100/80 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-cyan-500 cursor-pointer transition-colors truncate"
                       >
-                        <Eye className="w-3.5 h-3.5" strokeWidth={2} />
-                        Ver Markdown
-                      </button>
+                        {AGENT_CATEGORIES.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.label}
+                          </option>
+                        ))}
+                      </select>
 
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-1.5 shrink-0">
                         <button
-                          onClick={() => downloadMd(agent)}
-                          className="p-2 rounded-full bg-slate-100 dark:bg-slate-900 hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors cursor-pointer"
-                          title="Baixar arquivo .md"
+                          type="button"
+                          onClick={() => setPreviewAgent(agent)}
+                          className="min-h-[38px] min-w-[38px] p-2 rounded-full bg-slate-100 dark:bg-slate-900 hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors cursor-pointer flex items-center justify-center"
+                          title="Ver detalhes e arquivo .md completo"
+                          aria-label={`Ver detalhes de ${agent.name}`}
                         >
-                          <Download className="w-3.5 h-3.5" strokeWidth={2} />
+                          <Eye className="w-4 h-4" strokeWidth={2} />
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => downloadMd(agent)}
+                          className="min-h-[38px] min-w-[38px] p-2 rounded-full bg-slate-100 dark:bg-slate-900 hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors cursor-pointer flex items-center justify-center"
+                          title="Baixar arquivo .md"
+                          aria-label={`Baixar ${agent.fileName}`}
+                        >
+                          <Download className="w-4 h-4" strokeWidth={2} />
                         </button>
 
                         <GlassCapsuleButton
                           variant="cyan"
                           size="sm"
+                          withOuterShell={false}
                           onClick={() => copyToClipboard(agent.chatCommand, agent.name)}
                           icon={
                             copiedId === agent.name ? (
@@ -1554,11 +1754,11 @@ export default function HomePage() {
                             )
                           }
                         >
-                          {copiedId === agent.name ? 'Copiado' : agent.chatCommand}
+                          {copiedId === agent.name ? 'Copiado' : 'Copiar'}
                         </GlassCapsuleButton>
                       </div>
                     </div>
-                  </div>
+                  </article>
                 );
               })}
             </div>
@@ -1586,55 +1786,77 @@ export default function HomePage() {
       {/* MARKDOWN PREVIEW MODAL */}
       {previewAgent && (
         <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="glow-card max-w-3xl w-full p-6 sm:p-8 space-y-5 shadow-2xl flex flex-col max-h-[85vh]">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <h3 className="font-heading font-bold text-base text-slate-900 dark:text-white">
-                    {previewAgent.fileName}
+          <div className="glow-card max-w-3xl w-full p-6 sm:p-8 space-y-4 shadow-2xl flex flex-col max-h-[88vh]">
+            <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
+              <div className="space-y-1.5 min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="font-heading font-extrabold text-lg text-slate-900 dark:text-white leading-snug">
+                    {previewAgent.title}
                   </h3>
+                  <span className="font-mono text-xs font-bold px-2.5 py-0.5 rounded-full bg-cyan-500/10 text-cyan-700 dark:text-cyan-300 border border-cyan-500/25">
+                    {previewAgent.chatCommand}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 text-xs">
                   {(() => {
                     const meta = getCategoryMeta(previewAgent.category);
                     return (
-                      <div className="flex items-center gap-2">
-                        <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-heading font-bold border ${meta.badgeClass}`}>
-                          {meta.icon}
-                          <span>{meta.label}</span>
-                        </span>
-                        <div className="flex items-center gap-1 text-[11px] font-heading">
-                          <span className="text-slate-400">Mover para:</span>
-                          <select
-                            value={previewAgent.category || 'general'}
-                            onChange={(e) => handleUpdateCategory(previewAgent.name, e.target.value)}
-                            className="px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs font-heading font-bold cursor-pointer"
-                          >
-                            {AGENT_CATEGORIES.map((c) => (
-                              <option key={c.id} value={c.id}>
-                                {c.label}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                      </div>
+                      <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-heading font-bold border ${meta.badgeClass}`}>
+                        {meta.icon}
+                        <span>{meta.label}</span>
+                      </span>
                     );
                   })()}
+                  <select
+                    value={previewAgent.category || 'general'}
+                    onChange={(e) => handleUpdateCategory(previewAgent.name, e.target.value)}
+                    aria-label="Alterar categoria"
+                    className="px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs font-heading font-bold cursor-pointer"
+                  >
+                    {AGENT_CATEGORIES.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="text-[11px] font-mono text-slate-500">
+                    {previewAgent.fileName}
+                  </span>
                 </div>
-                <span className="text-xs text-slate-500 font-mono block">{previewAgent.title}</span>
               </div>
               <button
+                type="button"
                 onClick={() => setPreviewAgent(null)}
-                className="text-slate-400 hover:text-slate-600 dark:hover:text-white transition-colors cursor-pointer"
+                className="text-slate-400 hover:text-slate-600 dark:hover:text-white transition-colors cursor-pointer p-1"
+                aria-label="Fechar"
               >
                 <X className="w-5 h-5" strokeWidth={2} />
               </button>
+            </div>
+
+            {/* Resumo simples em pt-BR no topo do modal */}
+            <div className="p-4 rounded-2xl bg-cyan-500/5 border border-cyan-500/20 space-y-2 text-xs sm:text-sm">
+              <p className="text-slate-800 dark:text-slate-100 leading-relaxed">
+                <strong className="font-heading font-bold text-cyan-700 dark:text-cyan-400">
+                  O que faz:{' '}
+                </strong>
+                {previewAgent.whatItDoes}
+              </p>
+              <p className="text-slate-700 dark:text-slate-300 leading-relaxed">
+                <strong className="font-heading font-bold text-amber-600 dark:text-amber-400">
+                  Quando usar:{' '}
+                </strong>
+                {previewAgent.whenToUse}
+              </p>
             </div>
 
             <div className="flex-1 overflow-y-auto p-4 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-mono text-xs text-slate-800 dark:text-slate-300 whitespace-pre-wrap leading-relaxed custom-scrollbar">
               {previewAgent.content}
             </div>
 
-            <div className="flex justify-end gap-3 pt-2">
+            <div className="flex flex-wrap justify-end gap-3 pt-2">
               <button
+                type="button"
                 onClick={() => downloadMd(previewAgent)}
                 className="px-5 py-2.5 rounded-full bg-slate-100 dark:bg-slate-900 hover:bg-slate-200 dark:hover:bg-slate-800 text-xs font-heading font-bold text-slate-800 dark:text-slate-200 transition-colors cursor-pointer"
               >

@@ -1,5 +1,4 @@
 import { neon } from '@neondatabase/serverless';
-import { getSimplePtBrDescription } from './agent-descriptions';
 
 export interface DbAgent {
   id?: number;
@@ -379,41 +378,40 @@ export function parseAgentDetails(
   name: string,
   explicitCategory?: string
 ) {
-  const titleMatch = content.match(/^#+\s*(.+)$/m);
-  const title = titleMatch ? titleMatch[1].replace(/\(`.*`\)/, '').trim() : name;
+  // Strip YAML frontmatter for body heading matching while still scanning frontmatter for description/category
+  const fmMatch = content.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+  const frontmatter = fmMatch ? fmMatch[1] : '';
+  const bodyContent = fmMatch ? content.slice(fmMatch[0].length) : content;
 
-  const whatMatch = content.match(
+  const titleMatch = bodyContent.match(/^#+\s*(.+)$/m);
+  const rawTitle = titleMatch ? titleMatch[1].replace(/\(`.*`\)/, '').replace(/`/g, '').trim() : name;
+
+  const whatMatch = bodyContent.match(
     /##\s*(?:O Que Este Agente Faz|What (?:It|This Agent) Does|Overview|Summary|About)\s*([\s\S]*?)(?=\n##|$)/i
   );
   let rawWhatItDoes = '';
   if (whatMatch) {
     rawWhatItDoes = whatMatch[1].trim();
   } else {
-    const fmDesc = content.match(/description:\s*(.+)/i);
+    const fmDesc = frontmatter.match(/^description:\s*["']?(.+?)["']?\s*$/im) ||
+      content.match(/^description:\s*["']?(.+?)["']?\s*$/im);
     if (fmDesc) {
       rawWhatItDoes = fmDesc[1].trim();
     } else {
-      const pMatch = content.match(/^#+.*\n+([^#\n]+)/m);
-      rawWhatItDoes = pMatch
-        ? pMatch[1].trim()
-        : '';
+      const pMatch = bodyContent.match(/^#+.*\n+([^#\n]+)/m);
+      rawWhatItDoes = pMatch ? pMatch[1].trim() : '';
     }
   }
 
-  const whenMatch = content.match(
+  const whenMatch = bodyContent.match(
     /##\s*(?:Quando Usar|When to Use|Usage|Best For)\s*([\s\S]*?)(?=\n##|$)/i
   );
   const rawWhenToUse = whenMatch ? whenMatch[1].trim() : '';
 
   const category = detectAgentCategory(name, content, explicitCategory);
-  const localized = getSimplePtBrDescription({
-    name,
-    category,
-    whatItDoes: rawWhatItDoes,
-    whenToUse: rawWhenToUse,
-  });
-  const whatItDoes = localized.whatItDoes;
-  const whenToUse = localized.whenToUse;
+  const title = rawTitle || name;
+  const whatItDoes = rawWhatItDoes || 'Agente especializado pronto para execução de tarefas no chat.';
+  const whenToUse = rawWhenToUse || 'Invoque no chat quando precisar de auxílio especializado nesta área.';
 
   let tags: string[] = [];
   switch (category) {
@@ -440,7 +438,17 @@ export function parseAgentDetails(
       break;
   }
 
-  return { title, whatItDoes, whenToUse, tags, category };
+  return {
+    title,
+    whatItDoes,
+    whenToUse,
+    tags,
+    category,
+    originalTitle: title,
+    originalWhatItDoes: rawWhatItDoes,
+    originalWhenToUse: rawWhenToUse,
+    needsTranslation: false,
+  };
 }
 
 export async function upsertAgentInDb(params: {

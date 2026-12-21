@@ -15,6 +15,7 @@ import {
   updateMarkdownFrontmatterCategory,
 } from '@/lib/db';
 import { AGENT_CATEGORIES } from '@/types';
+import { localizeParsedAgent } from '@/lib/agent-descriptions';
 
 export const dynamic = 'force-dynamic';
 
@@ -68,20 +69,27 @@ export async function GET(request: Request) {
       `;
 
       let allAgents = (rows || []).map((r) => {
-        const details = parseAgentDetails(
-          String(r.content),
+        const details = localizeParsedAgent(
           String(r.name),
-          r.category ? String(r.category) : undefined
+          parseAgentDetails(
+            String(r.content),
+            String(r.name),
+            r.category ? String(r.category) : undefined
+          )
         );
         const category = String(r.category || details.category || 'general');
         return {
           id: r.id,
           name: r.name,
           fileName: r.file_name,
-          title: r.title || details.title,
+          title: details.title || r.title,
           category,
           whatItDoes: details.whatItDoes,
           whenToUse: details.whenToUse,
+          originalTitle: details.originalTitle || r.title,
+          originalWhatItDoes: details.originalWhatItDoes,
+          originalWhenToUse: details.originalWhenToUse,
+          needsTranslation: details.needsTranslation,
           tags: details.tags,
           content: r.content,
           chatCommand: `/${r.name}`,
@@ -146,7 +154,7 @@ export async function GET(request: Request) {
             const filePath = path.join(/*turbopackIgnore: true*/ dir, fileName);
             const content = fs.readFileSync(/*turbopackIgnore: true*/ filePath, 'utf-8');
             const name = fileName.replace(/\.md$/, '');
-            const details = parseAgentDetails(content, name);
+            const details = localizeParsedAgent(name, parseAgentDetails(content, name));
 
             return {
               name,
@@ -155,6 +163,10 @@ export async function GET(request: Request) {
               category: details.category,
               whatItDoes: details.whatItDoes,
               whenToUse: details.whenToUse,
+              originalTitle: details.originalTitle,
+              originalWhatItDoes: details.originalWhatItDoes,
+              originalWhenToUse: details.originalWhenToUse,
+              needsTranslation: details.needsTranslation,
               tags: details.tags,
               content,
               chatCommand: `/${name}`,
@@ -170,14 +182,21 @@ export async function GET(request: Request) {
     // Garante que agentes oficiais do repositório (ex: start, designer-akiom) apareçam mesmo em /tmp na Vercel
     for (const bundled of loadBundledAgentsFromRepo()) {
       if (!allAgents.some((a) => a.name === bundled.name)) {
-        const details = parseAgentDetails(bundled.content, bundled.name, bundled.category);
+        const details = localizeParsedAgent(
+          bundled.name,
+          parseAgentDetails(bundled.content, bundled.name, bundled.category)
+        );
         allAgents.push({
           name: bundled.name,
           fileName: bundled.fileName,
-          title: bundled.title,
+          title: details.title || bundled.title,
           category: bundled.category,
           whatItDoes: details.whatItDoes,
           whenToUse: details.whenToUse,
+          originalTitle: details.originalTitle,
+          originalWhatItDoes: details.originalWhatItDoes,
+          originalWhenToUse: details.originalWhenToUse,
+          needsTranslation: details.needsTranslation,
           tags: details.tags,
           content: bundled.content,
           chatCommand: `/${bundled.name}`,
@@ -267,7 +286,10 @@ export async function POST(request: Request) {
             .replace(/[^a-z0-9_-]/g, '-')
             .replace(/^-|-$/g, '') || 'custom-agent';
         const fileName = `${cleanName}.md`;
-        const details = parseAgentDetails(String(item.content), cleanName, item.category);
+        const details = localizeParsedAgent(
+          cleanName,
+          parseAgentDetails(String(item.content), cleanName, item.category)
+        );
         const category = item.category || details.category;
 
         const { row } = await upsertAgentInDb({
@@ -320,7 +342,10 @@ export async function POST(request: Request) {
         .replace(/[^a-z0-9_-]/g, '-')
         .replace(/^-|-$/g, '') || 'custom-agent';
     const fileName = `${cleanName}.md`;
-    const details = parseAgentDetails(String(content), cleanName, reqCategory);
+    const details = localizeParsedAgent(
+      cleanName,
+      parseAgentDetails(String(content), cleanName, reqCategory)
+    );
     const category = reqCategory || details.category;
 
     let savedInNeon = false;
@@ -379,6 +404,10 @@ export async function POST(request: Request) {
           category,
           whatItDoes: details.whatItDoes,
           whenToUse: details.whenToUse,
+          originalTitle: details.originalTitle,
+          originalWhatItDoes: details.originalWhatItDoes,
+          originalWhenToUse: details.originalWhenToUse,
+          needsTranslation: details.needsTranslation,
           tags: details.tags,
           chatCommand: `/${cleanName}`,
           content: String(content),
@@ -555,15 +584,22 @@ export async function PATCH(request: Request) {
       try {
         const { row } = await updateAgentCategoryInDb(cleanName, validCategory);
         updatedInDb = true;
-        const details = parseAgentDetails(row.content, row.name, row.category || validCategory);
+        const details = localizeParsedAgent(
+          row.name,
+          parseAgentDetails(row.content, row.name, row.category || validCategory)
+        );
         updatedAgent = {
           id: row.id,
           name: row.name,
           fileName: row.file_name,
-          title: row.title || details.title,
+          title: details.title || row.title,
           category: row.category || validCategory,
           whatItDoes: details.whatItDoes,
           whenToUse: details.whenToUse,
+          originalTitle: details.originalTitle,
+          originalWhatItDoes: details.originalWhatItDoes,
+          originalWhenToUse: details.originalWhenToUse,
+          needsTranslation: details.needsTranslation,
           tags: details.tags,
           content: row.content,
           chatCommand: `/${row.name}`,
@@ -586,7 +622,10 @@ export async function PATCH(request: Request) {
         const newContent = updateMarkdownFrontmatterCategory(content, validCategory);
         fs.writeFileSync(/*turbopackIgnore: true*/ filePath, newContent, 'utf-8');
         if (!updatedAgent) {
-          const details = parseAgentDetails(newContent, cleanName, validCategory);
+          const details = localizeParsedAgent(
+            cleanName,
+            parseAgentDetails(newContent, cleanName, validCategory)
+          );
           updatedAgent = {
             name: cleanName,
             fileName: `${cleanName}.md`,
@@ -594,6 +633,10 @@ export async function PATCH(request: Request) {
             category: validCategory,
             whatItDoes: details.whatItDoes,
             whenToUse: details.whenToUse,
+            originalTitle: details.originalTitle,
+            originalWhatItDoes: details.originalWhatItDoes,
+            originalWhenToUse: details.originalWhenToUse,
+            needsTranslation: details.needsTranslation,
             tags: details.tags,
             content: newContent,
             chatCommand: `/${cleanName}`,

@@ -4,6 +4,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { LicenseVerifier } from '@/license/verifier';
 import { parseAgentDetails, resolveDatabaseEnv, upsertAgentInDb } from '@/lib/db';
+import { localizeParsedAgent } from '@/lib/agent-descriptions';
 
 export const dynamic = 'force-dynamic';
 
@@ -166,7 +167,10 @@ export async function POST(request: Request) {
         .replace(/[^a-z0-9_-]/g, '-')
         .replace(/^-|-$/g, '') || 'github-agent';
     const fileName = `${agentName}.md`;
-    const details = parseAgentDetails(foundContent, agentName, reqCategory);
+    const details = localizeParsedAgent(
+      agentName,
+      parseAgentDetails(foundContent, agentName, reqCategory)
+    );
     const category = reqCategory || details.category;
     const canonicalLicense = licenseResult.spdxId || licenseResult.license || 'MIT';
 
@@ -230,6 +234,10 @@ export async function POST(request: Request) {
         category,
         whatItDoes: details.whatItDoes,
         whenToUse: details.whenToUse,
+        originalTitle: details.originalTitle,
+        originalWhatItDoes: details.originalWhatItDoes,
+        originalWhenToUse: details.originalWhenToUse,
+        needsTranslation: details.needsTranslation,
         tags: [...details.tags, canonicalLicense],
         chatCommand: `/${agentName}`,
         content: foundContent,

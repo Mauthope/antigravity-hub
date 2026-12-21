@@ -1,5 +1,5 @@
 /**
- * Normalização de categorias e geração de descrições simples em pt-BR
+ * Normalização de categorias, detecção de idioma e geração de resumos simples em pt-BR
  * para agentes cadastrados (inclusive agentes importados em inglês).
  */
 
@@ -26,11 +26,13 @@ const CATEGORY_ALIASES: Record<string, NormalizedCategory> = {
   'front-end': 'design',
   css: 'design',
   tailwind: 'design',
+  '3d': 'design',
+  threejs: 'design',
   development: 'development',
   desenvolvimento: 'development',
   dev: 'development',
   codigo: 'development',
-  código: 'development',
+  'código': 'development',
   backend: 'development',
   'back-end': 'development',
   fullstack: 'development',
@@ -48,7 +50,7 @@ const CATEGORY_ALIASES: Record<string, NormalizedCategory> = {
   banco: 'architecture',
   security: 'security',
   seguranca: 'security',
-  segurança: 'security',
+  'segurança': 'security',
   'segurança & review': 'security',
   review: 'security',
   audit: 'security',
@@ -64,12 +66,12 @@ const CATEGORY_ALIASES: Record<string, NormalizedCategory> = {
   analytics: 'data',
   orchestration: 'orchestration',
   orquestracao: 'orchestration',
-  orquestração: 'orchestration',
+  'orquestração': 'orchestration',
   'orquestração & mcp': 'orchestration',
   mcp: 'orchestration',
   workflow: 'orchestration',
   automation: 'orchestration',
-  automação: 'orchestration',
+  'automação': 'orchestration',
   general: 'general',
   geral: 'general',
   other: 'general',
@@ -100,155 +102,351 @@ export const CATEGORY_LABELS_PT: Record<NormalizedCategory, string> = {
 };
 
 /**
- * Heurística leve para detectar se um texto está predominantemente em inglês.
+ * Remove sintaxe Markdown e ruído para exibir texto limpo nos cards e enviar ao tradutor.
  */
-export function isLikelyEnglish(text: string): boolean {
-  if (!text || text.trim().length < 12) return false;
-  const lower = ` ${text.toLowerCase().replace(/[^a-zà-ú0-9]+/g, ' ')} `;
-  const enMarkers = [
-    ' the ',
-    ' an ',
-    ' and ',
-    ' or ',
-    ' of ',
-    ' to ',
-    ' in ',
-    ' on ',
-    ' for ',
-    ' with ',
-    ' that ',
-    ' this ',
-    ' your ',
-    ' you ',
-    ' when ',
-    ' use ',
-    ' turn ',
-    ' turns ',
-    ' build ',
-    ' builds ',
-    ' built ',
-    ' create ',
-    ' creates ',
-    ' generate ',
-    ' generates ',
-    ' generation ',
-    ' helps ',
-    ' agent ',
-    ' agents ',
-    ' specialized ',
-    ' expert ',
-    ' senior ',
-    ' write ',
-    ' writes ',
-    ' review ',
-    ' reviews ',
-    ' manage ',
-    ' provides ',
-    ' designed ',
-    ' focused ',
-    ' across ',
-    ' into ',
-    ' from ',
-    ' workflows ',
-    ' workflow ',
-    ' codebase ',
-    ' features ',
-    ' issues ',
-    ' image ',
-    ' images ',
-    ' object ',
-    ' character ',
-    ' characters ',
-    ' reference ',
-    ' quality ',
-    ' animation ',
-    ' ready ',
-    ' model ',
-    ' models ',
-    ' code ',
-    ' reconstruction ',
-    ' accurate ',
-    ' stylized ',
-    ' specs ',
-    ' staged ',
-    ' tool ',
-    ' tools ',
-    ' guide ',
-    ' guides ',
-    ' debug ',
-    ' analyze ',
-    ' optimize ',
-    ' deploy ',
-    ' testing ',
-    ' tests ',
-  ];
-  const ptMarkers = [
-    ' você ',
-    ' voce ',
-    ' para ',
-    ' com ',
-    ' que ',
-    ' este ',
-    ' esta ',
-    ' seu ',
-    ' sua ',
-    ' quando ',
-    ' cria ',
-    ' ajuda ',
-    ' agente ',
-    ' agentes ',
-    ' não ',
-    ' nao ',
-    ' uma ',
-    ' dos ',
-    ' das ',
-    ' pelo ',
-    ' pela ',
-    ' também ',
-    ' tambem ',
-    ' projeto ',
-    ' código ',
-    ' codigo ',
-    ' tela ',
-    ' página ',
-    ' pagina ',
-    ' usuário ',
-    ' usuario ',
-    ' sistema ',
-    ' dados ',
-    ' arquivo ',
-  ];
+export function cleanMarkdownText(raw?: string | null): string {
+  if (!raw) return '';
+  return String(raw)
+    .replace(/^---[\s\S]*?---\s*/m, '')
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/[*_`>#~]+/g, '')
+    .replace(/\s*\n+\s*/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/^["']|["']$/g, '')
+    .trim();
+}
 
+/**
+ * Encurta um texto respeitando o fim da frase sempre que possível.
+ */
+export function shortenText(text: string, maxLen = 190): string {
+  const clean = cleanMarkdownText(text);
+  if (clean.length <= maxLen) return clean;
+  const sliced = clean.slice(0, maxLen);
+  const lastPeriod = Math.max(
+    sliced.lastIndexOf('. '),
+    sliced.lastIndexOf('! '),
+    sliced.lastIndexOf('? ')
+  );
+  if (lastPeriod >= Math.floor(maxLen * 0.45)) {
+    return sliced.slice(0, lastPeriod + 1).trim();
+  }
+  const lastSpace = sliced.lastIndexOf(' ');
+  const cut = lastSpace > 40 ? sliced.slice(0, lastSpace) : sliced;
+  return `${cut.replace(/[.,;:—-]+$/, '').trim()}...`;
+}
+
+const EN_MARKERS = [
+  ' the ',
+  ' an ',
+  ' and ',
+  ' or ',
+  ' of ',
+  ' to ',
+  ' in ',
+  ' on ',
+  ' for ',
+  ' with ',
+  ' without ',
+  ' from ',
+  ' into ',
+  ' across ',
+  ' that ',
+  ' this ',
+  ' these ',
+  ' your ',
+  ' you ',
+  ' when ',
+  ' where ',
+  ' which ',
+  ' while ',
+  ' use ',
+  ' uses ',
+  ' using ',
+  ' used ',
+  ' turn ',
+  ' turns ',
+  ' build ',
+  ' builds ',
+  ' built ',
+  ' building ',
+  ' create ',
+  ' creates ',
+  ' creating ',
+  ' generate ',
+  ' generates ',
+  ' generating ',
+  ' generation ',
+  ' help ',
+  ' helps ',
+  ' helping ',
+  ' agent ',
+  ' agents ',
+  ' skill ',
+  ' skills ',
+  ' specialized ',
+  ' expert ',
+  ' senior ',
+  ' assistant ',
+  ' write ',
+  ' writes ',
+  ' writing ',
+  ' review ',
+  ' reviews ',
+  ' reviewer ',
+  ' manage ',
+  ' manages ',
+  ' provide ',
+  ' provides ',
+  ' designed ',
+  ' focused ',
+  ' workflow ',
+  ' workflows ',
+  ' codebase ',
+  ' feature ',
+  ' features ',
+  ' issue ',
+  ' issues ',
+  ' image ',
+  ' images ',
+  ' object ',
+  ' objects ',
+  ' character ',
+  ' characters ',
+  ' reference ',
+  ' quality ',
+  ' animation ',
+  ' ready ',
+  ' model ',
+  ' models ',
+  ' code ',
+  ' coding ',
+  ' reconstruction ',
+  ' rebuild ',
+  ' rebuilds ',
+  ' accurate ',
+  ' stylized ',
+  ' spec ',
+  ' specs ',
+  ' staged ',
+  ' tool ',
+  ' tools ',
+  ' guide ',
+  ' guides ',
+  ' debug ',
+  ' debugging ',
+  ' analyze ',
+  ' analyzes ',
+  ' analysis ',
+  ' optimize ',
+  ' optimizes ',
+  ' deploy ',
+  ' deployment ',
+  ' test ',
+  ' tests ',
+  ' testing ',
+  ' automated ',
+  ' automate ',
+  ' automates ',
+  ' security ',
+  ' vulnerability ',
+  ' performance ',
+  ' scalable ',
+  ' modern ',
+  ' procedural ',
+  ' frontend ',
+  ' backend ',
+  ' fullstack ',
+  ' database ',
+  ' queries ',
+  ' migration ',
+  ' refactor ',
+  ' refactoring ',
+  ' documentation ',
+  ' component ',
+  ' components ',
+  ' layout ',
+  ' responsive ',
+  ' interface ',
+  ' best ',
+  ' practices ',
+  ' patterns ',
+  ' architecture ',
+  ' framework ',
+  ' plugin ',
+  ' server ',
+  ' client ',
+  ' script ',
+  ' scripts ',
+  ' file ',
+  ' files ',
+  ' project ',
+  ' projects ',
+  ' task ',
+  ' tasks ',
+  ' step ',
+  ' steps ',
+  ' run ',
+  ' runs ',
+  ' running ',
+  ' check ',
+  ' checks ',
+  ' checking ',
+  ' fix ',
+  ' fixes ',
+  ' fixing ',
+  ' plan ',
+  ' plans ',
+  ' planning ',
+  ' explain ',
+  ' explains ',
+  ' summary ',
+  ' prompt ',
+  ' prompts ',
+  ' engineer ',
+  ' engineering ',
+  ' developer ',
+  ' developers ',
+  ' development ',
+  ' pipeline ',
+  ' pipelines ',
+  ' convert ',
+  ' converts ',
+  ' transform ',
+  ' transforms ',
+  ' extract ',
+  ' extracts ',
+  ' search ',
+  ' searches ',
+  ' monitor ',
+  ' monitoring ',
+];
+
+const PT_MARKERS = [
+  ' você ',
+  ' voce ',
+  ' para ',
+  ' com ',
+  ' sem ',
+  ' que ',
+  ' este ',
+  ' esta ',
+  ' esse ',
+  ' essa ',
+  ' seu ',
+  ' sua ',
+  ' seus ',
+  ' suas ',
+  ' quando ',
+  ' onde ',
+  ' como ',
+  ' cria ',
+  ' criar ',
+  ' ajuda ',
+  ' ajudar ',
+  ' agente ',
+  ' agentes ',
+  ' não ',
+  ' nao ',
+  ' uma ',
+  ' dos ',
+  ' das ',
+  ' pelo ',
+  ' pela ',
+  ' também ',
+  ' tambem ',
+  ' projeto ',
+  ' projetos ',
+  ' código ',
+  ' codigo ',
+  ' tela ',
+  ' telas ',
+  ' página ',
+  ' pagina ',
+  ' usuário ',
+  ' usuario ',
+  ' sistema ',
+  ' dados ',
+  ' arquivo ',
+  ' arquivos ',
+  ' transforma ',
+  ' gera ',
+  ' revisa ',
+  ' analisa ',
+  ' organiza ',
+  ' melhora ',
+  ' invoque ',
+  ' chame ',
+  ' use ',
+  ' sempre ',
+  ' precisar ',
+  ' pronto ',
+  ' pronta ',
+  ' nesta ',
+  ' neste ',
+  ' área ',
+  ' area ',
+  ' auxílio ',
+  ' auxilio ',
+];
+
+const PT_ACCENT_REGEX = /[ãõçéêáàâíóôú]/i;
+
+/**
+ * Heurística para detectar se um texto (descrição ou título) está em inglês.
+ */
+export function isLikelyEnglish(text?: string | null, mode: 'body' | 'title' = 'body'): boolean {
+  if (!text) return false;
+  const cleaned = cleanMarkdownText(text);
+  if (cleaned.length < (mode === 'title' ? 5 : 10)) return false;
+
+  // Se já tem acentuação típica de pt-BR e marcadores em português, assume pt-BR
+  const lower = ` ${cleaned.toLowerCase().replace(/[^a-zà-ú0-9]+/g, ' ')} `;
   let enScore = 0;
   let ptScore = 0;
-  for (const m of enMarkers) {
+
+  for (const m of EN_MARKERS) {
     if (lower.includes(m)) enScore += 1;
   }
-  for (const m of ptMarkers) {
+  for (const m of PT_MARKERS) {
     if (lower.includes(m)) ptScore += 1;
+  }
+
+  const hasPtAccents = PT_ACCENT_REGEX.test(cleaned);
+  if (hasPtAccents && ptScore >= 1) {
+    // Exige muito mais inglês para considerar um texto acentuado como inglês
+    return enScore >= ptScore + 3;
+  }
+
+  if (mode === 'title') {
+    return enScore >= 1 && ptScore === 0 && !hasPtAccents;
   }
 
   return enScore >= 2 && enScore >= ptScore;
 }
 
-const KNOWN_AGENT_PT_DESCRIPTIONS: Record<string, { whatItDoes: string; whenToUse: string }> = {
+const KNOWN_AGENT_PT: Record<string, { title: string; whatItDoes: string; whenToUse: string }> = {
   'designer-akiom': {
+    title: 'Designer Akiom — Interfaces Modernas',
     whatItDoes:
       'Cria e melhora telas com visual moderno (modo claro e escuro), fontes legíveis, botões e cards responsivos, usando apenas ícones limpos sem emojis.',
     whenToUse:
-      'Use quando quiser criar uma nova interface, reorganizar um layout ou deixar uma página mais bonita e organizada.',
+      'Quando quiser criar uma nova interface, reorganizar um layout ou deixar uma página mais bonita e organizada.',
   },
   start: {
+    title: 'Start — Começar Projeto do Zero',
     whatItDoes:
-      'Ajuda a começar um projeto do zero: define o escopo, pergunta qual agente de design usar, prepara a estrutura em Next.js com Tailwind e indica as variáveis para publicar na Vercel.',
+      'Define o escopo, pergunta qual agente de design usar, monta a estrutura em Next.js com Tailwind e lista as variáveis para publicar na Vercel.',
     whenToUse:
-      'Use sempre que for iniciar um novo site, sistema ou aplicativo do zero.',
+      'Sempre que for iniciar um novo site, sistema ou aplicativo do zero.',
   },
   img2threejs: {
+    title: 'Imagem para Modelo 3D (Three.js)',
     whatItDoes:
-      'Transforma uma imagem de referência (de objeto ou personagem) em um modelo 3D animado em código Three.js, pronto para usar.',
+      'Transforma uma imagem de referência (de objeto ou personagem) em um modelo 3D animado feito em código Three.js, pronto para usar.',
     whenToUse:
-      'Use quando quiser reconstruir um objeto ou personagem em 3D a partir de uma imagem.',
+      'Quando quiser reconstruir um objeto ou personagem em 3D a partir de uma imagem.',
   },
 };
 
@@ -260,144 +458,177 @@ const SIMPLE_FALLBACK_BY_CATEGORY: Record<
     whatItDoes:
       'Ajuda a criar, melhorar e organizar o visual de telas, cores, componentes e responsividade para celular e desktop.',
     whenToUse:
-      'Use quando precisar montar uma tela nova, ajustar o layout ou melhorar a aparência da interface.',
+      'Quando precisar montar uma tela nova, ajustar o layout ou melhorar a aparência da interface.',
   },
   development: {
     whatItDoes:
       'Ajuda a escrever, corrigir e melhorar código de aplicações, APIs e funcionalidades de ponta a ponta.',
     whenToUse:
-      'Use quando precisar criar uma funcionalidade, corrigir um bug ou refatorar código.',
+      'Quando precisar criar uma funcionalidade, corrigir um bug ou refatorar código.',
   },
   architecture: {
     whatItDoes:
       'Ajuda a planejar a estrutura do sistema, bancos de dados, integrações em nuvem e deploy.',
     whenToUse:
-      'Use quando precisar estruturar o projeto, modelar o banco de dados ou configurar a infraestrutura.',
+      'Quando precisar estruturar o projeto, modelar o banco de dados ou configurar a infraestrutura.',
   },
   security: {
     whatItDoes:
       'Revisa o código e as dependências em busca de falhas de segurança, problemas de licença e riscos antes de publicar.',
     whenToUse:
-      'Use quando quiser auditar código, checar segurança ou revisar licenças de bibliotecas.',
+      'Quando quiser auditar código, checar segurança ou revisar licenças de bibliotecas.',
   },
   data: {
     whatItDoes:
       'Ajuda a analisar dados, montar consultas, criar previsões e trabalhar com recursos de inteligência artificial.',
     whenToUse:
-      'Use quando precisar analisar informações, gerar métricas ou integrar modelos de IA.',
+      'Quando precisar analisar informações, gerar métricas ou integrar modelos de IA.',
   },
   orchestration: {
     whatItDoes:
       'Coordena tarefas entre vários agentes, fluxos de trabalho e integrações MCP para automatizar o projeto.',
     whenToUse:
-      'Use quando quiser organizar um fluxo completo ou combinar mais de um agente no trabalho.',
+      'Quando quiser organizar um fluxo completo ou combinar mais de um agente no trabalho.',
   },
   general: {
     whatItDoes:
-      'Assistente especializado pronto para apoiar em tarefas do dia a dia e ajudar a resolver dúvidas do projeto.',
+      'Assistente especializado pronto para apoiar em tarefas do dia a dia e resolver dúvidas do projeto.',
     whenToUse:
-      'Use no chat sempre que precisar de ajuda rápida nesta especialidade.',
+      'No chat sempre que precisar de ajuda rápida nesta especialidade.',
   },
 };
 
 /**
- * Traduz termos e frases comuns do inglês para uma descrição simples em pt-BR.
+ * Tenta extrair uma frase de "quando usar" caso esteja dentro do mesmo texto de "o que faz"
+ * (muito comum em SKILL.md em inglês: "... Use for X, Y and Z.").
  */
-function quickTranslateToPtBr(text: string): string {
-  let out = text.trim();
-  const replacements: Array<[RegExp, string]> = [
-    [/\bYou are an?\b/gi, 'Atua como'],
-    [/\bAn? (?:expert|senior|specialized|autonomous|AI) agent that\b/gi, 'Agente especializado que'],
-    [/\bSpecialized agent (?:for|to|that)\b/gi, 'Agente especializado em'],
-    [/\bExpert in\b/gi, 'Especialista em'],
-    [/\bHelps (?:you |users |developers )?(?:to )?/gi, 'Ajuda a '],
-    [/\bBuilds and maintains\b/gi, 'Cria e mantém'],
-    [/\bBuilds\b/gi, 'Cria'],
-    [/\bCreates\b/gi, 'Cria'],
-    [/\bDesigns\b/gi, 'Projeta'],
-    [/\bReviews\b/gi, 'Revisa'],
-    [/\bAnalyzes\b/gi, 'Analisa'],
-    [/\bManages\b/gi, 'Gerencia'],
-    [/\bProvides\b/gi, 'Oferece'],
-    [/\bAutomates\b/gi, 'Automatiza'],
-    [/\bDebugs\b/gi, 'Investiga e corrige erros em'],
-    [/\bUse (?:this agent )?when\b/gi, 'Use quando'],
-    [/\bInvoke when\b/gi, 'Chame quando'],
-    [/\bBest for\b/gi, 'Ideal para'],
-    [/\bcode review\b/gi, 'revisão de código'],
-    [/\bcodebase\b/gi, 'base de código'],
-    [/\bperformance\b/gi, 'desempenho'],
-    [/\btesting\b/gi, 'testes'],
-    [/\btests\b/gi, 'testes'],
-    [/\bsecurity\b/gi, 'segurança'],
-    [/\bdatabase\b/gi, 'banco de dados'],
-    [/\bdocumentation\b/gi, 'documentação'],
-    [/\bworkflow(?:s)?\b/gi, 'fluxos de trabalho'],
-    [/\bfeatures\b/gi, 'funcionalidades'],
-    [/\bissues\b/gi, 'problemas'],
-    [/\bwith\b/gi, 'com'],
-    [/\band\b/gi, 'e'],
-    [/\bfor\b/gi, 'para'],
-  ];
+export function splitWhatAndWhen(rawWhat?: string | null, rawWhen?: string | null): {
+  whatItDoes: string;
+  whenToUse: string;
+} {
+  const what = cleanMarkdownText(rawWhat);
+  const when = cleanMarkdownText(rawWhen);
+  const isGenericWhen =
+    !when ||
+    /^invoque no chat quando precisar de aux[ií]lio especializado/i.test(when);
 
-  for (const [pattern, replacement] of replacements) {
-    out = out.replace(pattern, replacement);
+  if (!isGenericWhen) {
+    return { whatItDoes: what, whenToUse: when };
   }
 
-  return out.replace(/\s+/g, ' ').trim();
+  // Separa "Use for / Use when / Use this when / Ideal para / Quando usar:"
+  const splitMatch = what.match(
+    /^([\s\S]+?)\s+(?:Use (?:this (?:agent|skill) )?(?:for|when|to)\b|Best for\b|Ideal para\b|Quando usar\b|Use quando\b|Use para\b)\s*([\s\S]+)$/i
+  );
+
+  if (splitMatch && splitMatch[1].trim().length >= 20 && splitMatch[2].trim().length >= 10) {
+    const first = splitMatch[1].trim().replace(/[.:;]+$/, '') + '.';
+    const triggerPrefix = /use (?:for|to)|ideal para|use para/i.test(splitMatch[0].slice(splitMatch[1].length))
+      ? 'Use para '
+      : 'Use quando ';
+    const second = `${triggerPrefix}${splitMatch[2].trim().replace(/^[:\s-]+/, '')}`;
+    return { whatItDoes: first, whenToUse: second };
+  }
+
+  return { whatItDoes: what, whenToUse: isGenericWhen ? '' : when };
 }
 
 export function getSimplePtBrDescription(params: {
   name: string;
+  title?: string | null;
   category?: string | null;
   whatItDoes?: string | null;
   whenToUse?: string | null;
+  skipFallbackOnEnglish?: boolean;
 }): {
+  title: string;
   whatItDoes: string;
   whenToUse: string;
-  translatedFromEnglish: boolean;
+  needsTranslation: boolean;
 } {
   const cleanName = params.name.trim().toLowerCase();
   const normalizedCat = normalizeCategory(params.category);
+  const curated = KNOWN_AGENT_PT[cleanName];
 
-  const curated = KNOWN_AGENT_PT_DESCRIPTIONS[cleanName];
   if (curated) {
     return {
+      title: curated.title,
       whatItDoes: curated.whatItDoes,
       whenToUse: curated.whenToUse,
-      translatedFromEnglish: false,
+      needsTranslation: false,
     };
   }
 
-  const rawWhat = (params.whatItDoes || '').trim();
-  const rawWhen = (params.whenToUse || '').trim();
-
-  const whatIsEn = isLikelyEnglish(rawWhat);
-  const whenIsEn = isLikelyEnglish(rawWhen);
   const fallback = SIMPLE_FALLBACK_BY_CATEGORY[normalizedCat];
+  const rawTitle = cleanMarkdownText(params.title || params.name);
+  const split = splitWhatAndWhen(params.whatItDoes, params.whenToUse);
 
-  let whatItDoes = rawWhat || fallback.whatItDoes;
-  let whenToUse = rawWhen || fallback.whenToUse;
+  const titleIsEn = isLikelyEnglish(rawTitle, 'title');
+  const whatIsEn = isLikelyEnglish(split.whatItDoes, 'body');
+  const whenIsEn = isLikelyEnglish(split.whenToUse, 'body');
 
-  if (whatIsEn) {
-    whatItDoes = fallback.whatItDoes;
-  }
+  const whatItDoes = !split.whatItDoes
+    ? fallback.whatItDoes
+    : whatIsEn && !params.skipFallbackOnEnglish
+    ? fallback.whatItDoes
+    : shortenText(split.whatItDoes, 190);
 
-  if (whenIsEn) {
-    whenToUse = fallback.whenToUse;
-  }
-
-  // Garante descrições curtas e fáceis de ler nos cards
-  if (whatItDoes.length > 220) {
-    whatItDoes = whatItDoes.slice(0, 217).trimEnd() + '...';
-  }
-  if (whenToUse.length > 180) {
-    whenToUse = whenToUse.slice(0, 177).trimEnd() + '...';
-  }
+  const whenToUse = !split.whenToUse
+    ? fallback.whenToUse
+    : whenIsEn && !params.skipFallbackOnEnglish
+    ? fallback.whenToUse
+    : shortenText(split.whenToUse, 150);
 
   return {
+    title: rawTitle || params.name,
     whatItDoes,
     whenToUse,
-    translatedFromEnglish: whatIsEn || whenIsEn,
+    needsTranslation: titleIsEn || whatIsEn || whenIsEn,
+  };
+}
+
+export function localizeParsedAgent(
+  name: string,
+  details: {
+    title: string;
+    whatItDoes: string;
+    whenToUse: string;
+    tags: string[];
+    category: string;
+    originalTitle?: string;
+    originalWhatItDoes?: string;
+    originalWhenToUse?: string;
+  }
+) {
+  const rawTitle = details.originalTitle || details.title || name;
+  const rawWhat = details.originalWhatItDoes || details.whatItDoes || '';
+  const rawWhen = details.originalWhenToUse || details.whenToUse || '';
+
+  const localized = getSimplePtBrDescription({
+    name,
+    title: rawTitle,
+    category: details.category,
+    whatItDoes: rawWhat,
+    whenToUse: rawWhen,
+  });
+
+  const rawClean = getSimplePtBrDescription({
+    name,
+    title: rawTitle,
+    category: details.category,
+    whatItDoes: rawWhat,
+    whenToUse: rawWhen,
+    skipFallbackOnEnglish: true,
+  });
+
+  return {
+    ...details,
+    title: localized.title,
+    whatItDoes: localized.whatItDoes,
+    whenToUse: localized.whenToUse,
+    originalTitle: rawClean.title,
+    originalWhatItDoes: rawClean.whatItDoes,
+    originalWhenToUse: rawClean.whenToUse,
+    needsTranslation: localized.needsTranslation,
   };
 }
