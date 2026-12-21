@@ -104,10 +104,16 @@ export const CATEGORY_LABELS_PT: Record<NormalizedCategory, string> = {
  */
 export function isLikelyEnglish(text: string): boolean {
   if (!text || text.trim().length < 12) return false;
-  const lower = ` ${text.toLowerCase()} `;
+  const lower = ` ${text.toLowerCase().replace(/[^a-zà-ú0-9]+/g, ' ')} `;
   const enMarkers = [
     ' the ',
+    ' an ',
     ' and ',
+    ' or ',
+    ' of ',
+    ' to ',
+    ' in ',
+    ' on ',
     ' for ',
     ' with ',
     ' that ',
@@ -116,10 +122,16 @@ export function isLikelyEnglish(text: string): boolean {
     ' you ',
     ' when ',
     ' use ',
+    ' turn ',
+    ' turns ',
     ' build ',
     ' builds ',
+    ' built ',
     ' create ',
     ' creates ',
+    ' generate ',
+    ' generates ',
+    ' generation ',
     ' helps ',
     ' agent ',
     ' agents ',
@@ -138,9 +150,37 @@ export function isLikelyEnglish(text: string): boolean {
     ' into ',
     ' from ',
     ' workflows ',
+    ' workflow ',
     ' codebase ',
     ' features ',
     ' issues ',
+    ' image ',
+    ' images ',
+    ' object ',
+    ' character ',
+    ' characters ',
+    ' reference ',
+    ' quality ',
+    ' animation ',
+    ' ready ',
+    ' model ',
+    ' models ',
+    ' code ',
+    ' reconstruction ',
+    ' accurate ',
+    ' stylized ',
+    ' specs ',
+    ' staged ',
+    ' tool ',
+    ' tools ',
+    ' guide ',
+    ' guides ',
+    ' debug ',
+    ' analyze ',
+    ' optimize ',
+    ' deploy ',
+    ' testing ',
+    ' tests ',
   ];
   const ptMarkers = [
     ' você ',
@@ -160,7 +200,6 @@ export function isLikelyEnglish(text: string): boolean {
     ' não ',
     ' nao ',
     ' uma ',
-    ' um ',
     ' dos ',
     ' das ',
     ' pelo ',
@@ -170,6 +209,14 @@ export function isLikelyEnglish(text: string): boolean {
     ' projeto ',
     ' código ',
     ' codigo ',
+    ' tela ',
+    ' página ',
+    ' pagina ',
+    ' usuário ',
+    ' usuario ',
+    ' sistema ',
+    ' dados ',
+    ' arquivo ',
   ];
 
   let enScore = 0;
@@ -181,7 +228,7 @@ export function isLikelyEnglish(text: string): boolean {
     if (lower.includes(m)) ptScore += 1;
   }
 
-  return enScore >= 2 && enScore > ptScore;
+  return enScore >= 2 && enScore >= ptScore;
 }
 
 const KNOWN_AGENT_PT_DESCRIPTIONS: Record<string, { whatItDoes: string; whenToUse: string }> = {
@@ -196,6 +243,12 @@ const KNOWN_AGENT_PT_DESCRIPTIONS: Record<string, { whatItDoes: string; whenToUs
       'Ajuda a começar um projeto do zero: define o escopo, pergunta qual agente de design usar, prepara a estrutura em Next.js com Tailwind e indica as variáveis para publicar na Vercel.',
     whenToUse:
       'Use sempre que for iniciar um novo site, sistema ou aplicativo do zero.',
+  },
+  img2threejs: {
+    whatItDoes:
+      'Transforma uma imagem de referência (de objeto ou personagem) em um modelo 3D animado em código Three.js, pronto para usar.',
+    whenToUse:
+      'Use quando quiser reconstruir um objeto ou personagem em 3D a partir de uma imagem.',
   },
 };
 
@@ -327,14 +380,11 @@ export function getSimplePtBrDescription(params: {
   let whenToUse = rawWhen || fallback.whenToUse;
 
   if (whatIsEn) {
-    const translated = quickTranslateToPtBr(rawWhat);
-    // Se ainda sobrou muito inglês, usa a explicação simples e clara da categoria
-    whatItDoes = isLikelyEnglish(translated) ? fallback.whatItDoes : translated;
+    whatItDoes = fallback.whatItDoes;
   }
 
   if (whenIsEn) {
-    const translated = quickTranslateToPtBr(rawWhen);
-    whenToUse = isLikelyEnglish(translated) ? fallback.whenToUse : translated;
+    whenToUse = fallback.whenToUse;
   }
 
   // Garante descrições curtas e fáceis de ler nos cards
