@@ -23,5 +23,5 @@
     "src/types/**/*",
     "src/utils/**/*"
   ],
-  "exclude": ["src/app/**/*"]
+  "exclude": ["src/app/**/*", "src/lib/agent-research.ts"]
 }

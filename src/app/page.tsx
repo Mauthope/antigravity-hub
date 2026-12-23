@@ -32,6 +32,7 @@ import {
   Languages,
   Loader2,
   Lightbulb,
+  UserCheck,
 } from 'lucide-react';
 import { GlassCapsuleButton } from '@/components/ui/glass-capsule-button';
 import { SquircleKpiCard } from '@/components/ui/squircle-kpi-card';
@@ -42,6 +43,7 @@ import { detectAgentCategory } from '@/lib/db';
 import {
   normalizeCategory,
   getSimplePtBrDescription,
+  getCuratedAgentPt,
   isLikelyEnglish,
   cleanMarkdownText,
 } from '@/lib/agent-descriptions';
@@ -54,6 +56,11 @@ interface AgentMd {
   category?: string;
   whatItDoes: string;
   whenToUse: string;
+  author?: string | null;
+  authorUrl?: string | null;
+  summaryPt?: string | null;
+  whenToUsePt?: string | null;
+  needsEnrichment?: boolean;
   originalTitle?: string;
   originalWhatItDoes?: string;
   originalWhenToUse?: string;
@@ -101,12 +108,16 @@ export default function HomePage() {
   const [translationCache, setTranslationCache] = useState<Record<string, TranslationCacheEntry>>({});
   const [isTranslating, setIsTranslating] = useState(false);
   const [translatingCount, setTranslatingCount] = useState(0);
+  const [isEnriching, setIsEnriching] = useState(false);
   const attemptedTranslationsRef = useRef<Set<string>>(new Set());
+  const autoEnrichedRef = useRef<boolean>(false);
 
   // Upload/Manual State
   const [uploadName, setUploadName] = useState('');
   const [uploadContent, setUploadContent] = useState('');
   const [uploadCategory, setUploadCategory] = useState<string>('general');
+  const [uploadAuthor, setUploadAuthor] = useState('');
+  const [uploadSourceUrl, setUploadSourceUrl] = useState('');
   const [isSavingManual, setIsSavingManual] = useState(false);
   const [uploadStatus, setUploadStatus] = useState<{
     type: 'success' | 'warning' | 'error';
@@ -325,7 +336,8 @@ export default function HomePage() {
     const toTranslate = agents
       .map((agent) => {
         const cleanName = agent.name.trim().toLowerCase();
-        if (['designer-akiom', 'start', 'img2threejs'].includes(cleanName)) return null;
+        if (getCuratedAgentPt(cleanName)) return null;
+        if (agent.summaryPt && !isLikelyEnglish(agent.summaryPt, 'body')) return null;
 
         const rawTitle = cleanMarkdownText(agent.originalTitle || agent.title || agent.name);
         const rawWhat = cleanMarkdownText(agent.originalWhatItDoes || agent.whatItDoes || '');
@@ -424,6 +436,74 @@ export default function HomePage() {
     };
   }, [agents]);
 
+  const handleEnrichAgents = useCallback(
+    async (opts: { names?: string[]; force?: boolean; silent?: boolean } = {}) => {
+      if (isEnriching) return;
+      setIsEnriching(true);
+      try {
+        const res = await fetch('/api/agents/enrich', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            names: opts.names,
+            force: Boolean(opts.force),
+            agents: !dbConnected ? agents : undefined,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && Array.isArray(data.updatedAgents) && data.updatedAgents.length > 0) {
+          const map = new Map<string, AgentMd>();
+          for (const u of data.updatedAgents) {
+            if (u?.name) map.set(u.name, u);
+          }
+          setAgents((prev) => {
+            const next = prev.map((a) => map.get(a.name) || a);
+            saveToStorage(next);
+            return next;
+          });
+          setPreviewAgent((prev) => (prev && map.get(prev.name) ? map.get(prev.name)! : prev));
+          if (!opts.silent) {
+            showToast(
+              `${data.updatedAgents.length} card(s) pesquisados e enriquecidos com autor e descrição útil.`
+            );
+          }
+        } else if (!opts.silent) {
+          showToast(
+            data.error || 'Todos os cards visíveis já estão com criador e descrição atualizados.'
+          );
+        }
+      } catch {
+        if (!opts.silent) {
+          showToast('Falha ao pesquisar metadados dos agentes.');
+        }
+      } finally {
+        setIsEnriching(false);
+      }
+    },
+    [agents, dbConnected, isEnriching]
+  );
+
+  // Enriquece automaticamente em segundo plano cards sem criador ou com texto genérico/stub
+  useEffect(() => {
+    if (loading || agents.length === 0 || autoEnrichedRef.current) return;
+    const needsAny = agents.some((a) => {
+      const curated = getCuratedAgentPt(a.name);
+      if (curated) return false;
+      return (
+        Boolean(a.needsEnrichment) ||
+        !a.author ||
+        /CLAUDE\.md|instructions for this repo|ajuda rápida nesta especialidade|auxílio especializado nesta área/i.test(
+          `${a.whatItDoes} ${a.whenToUse}`
+        )
+      );
+    });
+
+    if (needsAny) {
+      autoEnrichedRef.current = true;
+      handleEnrichAgents({ silent: true });
+    }
+  }, [agents, loading, handleEnrichAgents]);
+
   const handleForceInitAndSync = async () => {
     setIsSyncingDb(true);
     try {
@@ -464,20 +544,51 @@ export default function HomePage() {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    const baseName = file.name
+    const rawBaseName = file.name
       .replace(/\.md$/i, '')
       .toLowerCase()
       .replace(/[^a-z0-9_-]/g, '-');
-    setUploadName(baseName);
     setUploadStatus(null);
 
     const reader = new FileReader();
     reader.onload = (event) => {
-      const text = event.target?.result as string;
+      const text = (event.target?.result as string) || '';
       setUploadContent(text);
-      const autoCat = detectAgentCategory(baseName, text);
+
+      // Se o arquivo se chamar SKILL.md / README.md / AGENTS.md, extrai o nome real do frontmatter ou título
+      const fmNameMatch = text.match(/^---\r?\n[\s\S]*?^name:\s*["']?([a-zA-Z0-9_.-]+)["']?/im);
+      const fmAuthorMatch = text.match(/^---\r?\n[\s\S]*?^(?:author|creator|created_by):\s*["']?(.+?)["']?\s*$/im);
+      const fmRepoMatch = text.match(/^---\r?\n[\s\S]*?^(?:repository|homepage|url):\s*["']?(https?:\/\/\S+?)["']?\s*$/im);
+      const h1Match = text.match(/^#\s+([^\n]+)/m);
+
+      let resolvedSlug = rawBaseName;
+      if (/^(?:skill|readme|agents|claude|agent|prompt|index)$/i.test(rawBaseName)) {
+        if (fmNameMatch?.[1]) {
+          resolvedSlug = fmNameMatch[1];
+        } else if (h1Match?.[1]) {
+          resolvedSlug = h1Match[1];
+        }
+      }
+      const cleanSlug =
+        resolvedSlug
+          .toLowerCase()
+          .replace(/[^a-z0-9_-]/g, '-')
+          .replace(/-+/g, '-')
+          .replace(/^-|-$/g, '') || rawBaseName;
+
+      setUploadName(cleanSlug);
+      if (fmAuthorMatch?.[1] && !uploadAuthor.trim()) {
+        setUploadAuthor(fmAuthorMatch[1].trim());
+      }
+      if (fmRepoMatch?.[1] && !uploadSourceUrl.trim()) {
+        setUploadSourceUrl(fmRepoMatch[1].trim());
+      }
+
+      const autoCat = detectAgentCategory(cleanSlug, text);
       setUploadCategory(autoCat);
-      showToast(`Arquivo '${file.name}' carregado (Categoria detectada: ${getCategoryMeta(autoCat).label}).`);
+      showToast(
+        `Arquivo '${file.name}' carregado como '/${cleanSlug}' (Categoria: ${getCategoryMeta(autoCat).label}).`
+      );
     };
     reader.readAsText(file);
   };
@@ -506,6 +617,8 @@ export default function HomePage() {
           name: cleanName,
           content: uploadContent,
           category: uploadCategory,
+          author: uploadAuthor.trim() || undefined,
+          sourceUrl: uploadSourceUrl.trim() || undefined,
         }),
       });
 
@@ -517,6 +630,8 @@ export default function HomePage() {
         saveToStorage(updated);
         setUploadName('');
         setUploadContent('');
+        setUploadAuthor('');
+        setUploadSourceUrl('');
 
         if (data.savedInNeon) {
           setDbConnected(true);
@@ -825,6 +940,7 @@ export default function HomePage() {
     const category = normalizeCategory(
       agent.category || detectAgentCategory(agent.name, agent.content || '')
     );
+    const curated = getCuratedAgentPt(agent.name);
     const { rawTitle, rawWhat, rawWhen, sourceSig } = getAgentOriginalFields(agent);
     const cached = translationCache[agent.name];
     const hasFreshCache = Boolean(cached && cached.sourceSig === sourceSig);
@@ -837,31 +953,56 @@ export default function HomePage() {
       whenToUse: rawWhen,
     });
 
-    const isKnownCurated = ['designer-akiom', 'start', 'img2threejs'].includes(
-      agent.name.trim().toLowerCase()
+    const hasServerSummary = Boolean(
+      agent.summaryPt &&
+        !isLikelyEnglish(agent.summaryPt, 'body') &&
+        !/CLAUDE\.md|instructions for this repo/i.test(agent.summaryPt)
     );
+    const hasServerWhen = Boolean(
+      agent.whenToUsePt &&
+        !isLikelyEnglish(agent.whenToUsePt, 'body') &&
+        !/ajuda rápida nesta especialidade|auxílio especializado nesta área/i.test(agent.whenToUsePt)
+    );
+
+    const resolvedAuthor =
+      curated?.author || agent.author || null;
+    const resolvedAuthorUrl =
+      curated?.authorUrl || agent.authorUrl || agent.sourceUrl || null;
+    const resolvedSourceUrl =
+      agent.sourceUrl || curated?.sourceUrl || null;
+    const resolvedLicense =
+      agent.license || curated?.license || null;
 
     return {
       ...agent,
       category,
-      title: isKnownCurated
-        ? localized.title
+      author: resolvedAuthor,
+      authorUrl: resolvedAuthorUrl,
+      sourceUrl: resolvedSourceUrl,
+      license: resolvedLicense,
+      title: curated
+        ? curated.title
         : hasFreshCache && cached?.title
         ? cached.title
         : localized.title,
-      whatItDoes: isKnownCurated
-        ? localized.whatItDoes
+      whatItDoes: curated
+        ? curated.whatItDoes
+        : hasServerSummary
+        ? String(agent.summaryPt)
         : hasFreshCache && cached?.whatItDoes
         ? cached.whatItDoes
         : localized.whatItDoes,
-      whenToUse: isKnownCurated
-        ? localized.whenToUse
+      whenToUse: curated
+        ? curated.whenToUse
+        : hasServerWhen
+        ? String(agent.whenToUsePt)
         : hasFreshCache && cached?.whenToUse
         ? cached.whenToUse
         : localized.whenToUse,
       isTranslated:
-        !isKnownCurated &&
-        Boolean(hasFreshCache && (cached?.title || cached?.whatItDoes || cached?.whenToUse)),
+        !curated &&
+        (hasServerSummary ||
+          Boolean(hasFreshCache && (cached?.title || cached?.whatItDoes || cached?.whenToUse))),
     };
   });
 
@@ -893,6 +1034,7 @@ export default function HomePage() {
       agent.name.toLowerCase().includes(q) ||
       agent.title.toLowerCase().includes(q) ||
       agent.chatCommand.toLowerCase().includes(q) ||
+      (agent.author && agent.author.toLowerCase().includes(q)) ||
       (agent.whatItDoes && agent.whatItDoes.toLowerCase().includes(q)) ||
       (agent.whenToUse && agent.whenToUse.toLowerCase().includes(q)) ||
       cat.includes(q) ||
@@ -1183,6 +1325,33 @@ export default function HomePage() {
                 />
               </div>
 
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-slate-700 dark:text-slate-300 mb-1.5 font-heading font-bold uppercase tracking-wider text-[11px]">
+                    Criador / Autor (opcional):
+                  </label>
+                  <input
+                    type="text"
+                    value={uploadAuthor}
+                    onChange={(e) => setUploadAuthor(e.target.value)}
+                    placeholder="ex: HeyGen, Vercel, Seu Nome"
+                    className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/90 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-600 focus:outline-none focus:ring-2 focus:ring-cyan-500 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-700 dark:text-slate-300 mb-1.5 font-heading font-bold uppercase tracking-wider text-[11px]">
+                    URL do GitHub / Origem (opcional):
+                  </label>
+                  <input
+                    type="text"
+                    value={uploadSourceUrl}
+                    onChange={(e) => setUploadSourceUrl(e.target.value)}
+                    placeholder="https://github.com/dono/repo"
+                    className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/90 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-600 focus:outline-none focus:ring-2 focus:ring-cyan-500 text-xs"
+                  />
+                </div>
+              </div>
+
               <div>
                 <label className="block text-slate-700 dark:text-slate-300 mb-1.5 font-heading font-bold uppercase tracking-wider text-[11px] flex items-center justify-between">
                   <span>Categoria de Atuacao:</span>
@@ -1417,7 +1586,7 @@ export default function HomePage() {
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Buscar por nome, comando, categoria ou o que faz..."
+                  placeholder="Buscar por nome, criador, comando, categoria ou para que serve..."
                   className="w-full pl-9 pr-8 py-2.5 rounded-full bg-white/80 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-800/80 text-slate-900 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 font-heading text-xs focus:outline-none focus:ring-2 focus:ring-cyan-500 backdrop-blur-xl transition-all"
                 />
                 {searchQuery && (
@@ -1515,8 +1684,8 @@ export default function HomePage() {
             </div>
           </div>
 
-          {/* STATUS & BATCH MOVE BAR */}
-          {!loading && (filteredAgents.length > 0 || isTranslating) && (
+          {/* STATUS, ENRICHMENT & BATCH MOVE BAR */}
+          {!loading && (filteredAgents.length > 0 || isTranslating || isEnriching) && (
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-2.5 rounded-2xl bg-slate-100/70 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800/80 backdrop-blur-md">
               <div className="flex flex-wrap items-center gap-3 text-xs text-slate-700 dark:text-slate-300 font-heading">
                 <span className="inline-flex items-center gap-1.5">
@@ -1527,6 +1696,12 @@ export default function HomePage() {
                     {selectedCategory !== 'all' ? ` em "${getCategoryMeta(selectedCategory).label}"` : ''}
                   </span>
                 </span>
+                {isEnriching && (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border border-indigo-500/20 text-[11px] font-bold">
+                    <Loader2 className="w-3 h-3 animate-spin" strokeWidth={2.2} />
+                    Pesquisando criador e resumo útil...
+                  </span>
+                )}
                 {isTranslating && (
                   <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-cyan-500/10 text-cyan-700 dark:text-cyan-300 border border-cyan-500/20 text-[11px] font-bold">
                     <Loader2 className="w-3 h-3 animate-spin" strokeWidth={2.2} />
@@ -1536,7 +1711,20 @@ export default function HomePage() {
               </div>
 
               {filteredAgents.length > 0 && (
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleEnrichAgents({ force: true })}
+                    disabled={isEnriching}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 border border-indigo-500/25 text-xs font-heading font-bold transition-colors cursor-pointer disabled:opacity-50"
+                    title="Pesquisar no GitHub e atualizar criador e resumo útil nos cards"
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 ${isEnriching ? 'animate-spin' : ''}`}
+                      strokeWidth={2}
+                    />
+                    {isEnriching ? 'Pesquisando...' : 'Pesquisar e Enriquecer'}
+                  </button>
                   <span className="text-xs font-heading font-semibold text-slate-500 dark:text-slate-400 shrink-0">
                     Mover visíveis:
                   </span>
@@ -1612,13 +1800,14 @@ export default function HomePage() {
               {filteredAgents.map((agent) => {
                 const isNeonSaved = agent.database === 'Neon PostgreSQL';
                 const catMeta = getCategoryMeta(agent.category);
+                const creatorUrl = agent.authorUrl || agent.sourceUrl || null;
                 return (
                   <article
                     key={agent.name}
                     className="glow-card p-5 flex flex-col justify-between gap-4 group relative"
                   >
-                    <div className="space-y-4">
-                      {/* Topo limpo: Ícone + Título em pt-BR + /comando + Ação de remover */}
+                    <div className="space-y-3.5">
+                      {/* Topo limpo: Ícone + Título em pt-BR + /comando + Categoria + Remover */}
                       <div className="flex items-start gap-3">
                         <div className="w-11 h-11 rounded-2xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-center justify-center shrink-0 mt-0.5">
                           {catMeta.largeIcon}
@@ -1666,12 +1855,48 @@ export default function HomePage() {
                         </div>
                       </div>
 
-                      {/* Resumo simples e direto: O que faz */}
-                      <p className="text-[13.5px] text-slate-700 dark:text-slate-200 leading-relaxed line-clamp-3">
-                        {agent.whatItDoes}
-                      </p>
+                      {/* Quem criou + Licença */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-slate-100/80 dark:bg-slate-900/80 border border-slate-200/70 dark:border-slate-800/80 text-[11px]">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <UserCheck className="w-3.5 h-3.5 text-indigo-500 shrink-0" strokeWidth={2} />
+                          <span className="text-slate-500 dark:text-slate-400 font-medium shrink-0">
+                            Criado por:
+                          </span>
+                          {creatorUrl ? (
+                            <a
+                              href={creatorUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="font-heading font-bold text-indigo-700 dark:text-indigo-300 hover:underline truncate inline-flex items-center gap-1"
+                              title={`Abrir perfil/repositório: ${creatorUrl}`}
+                            >
+                              <span className="truncate">{agent.author || 'Ver repositório'}</span>
+                              <ExternalLink className="w-3 h-3 shrink-0" strokeWidth={2} />
+                            </a>
+                          ) : (
+                            <span className="font-heading font-bold text-slate-800 dark:text-slate-200 truncate">
+                              {agent.author || 'Autor local'}
+                            </span>
+                          )}
+                        </div>
+                        {agent.license && (
+                          <span className="px-1.5 py-0.5 rounded-md bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20 text-[10px] font-mono font-bold shrink-0">
+                            {agent.license}
+                          </span>
+                        )}
+                      </div>
 
-                      {/* Quando usar — uma linha discreta e fácil de escanear */}
+                      {/* Para que serve — descrição concreta e útil */}
+                      <div className="space-y-1">
+                        <span className="block text-[10px] font-heading font-extrabold uppercase tracking-wider text-cyan-700 dark:text-cyan-400">
+                          Para que serve
+                        </span>
+                        <p className="text-[13px] text-slate-800 dark:text-slate-100 leading-relaxed line-clamp-3">
+                          {agent.whatItDoes}
+                        </p>
+                      </div>
+
+                      {/* Quando usar — uma linha prática e fácil de escanear */}
                       <div className="flex items-start gap-2 pt-2.5 border-t border-slate-200/70 dark:border-slate-800/70">
                         <Lightbulb
                           className="w-3.5 h-3.5 text-amber-500 shrink-0 mt-0.5"
@@ -1822,6 +2047,45 @@ export default function HomePage() {
                   <span className="text-[11px] font-mono text-slate-500">
                     {previewAgent.fileName}
                   </span>
+                  {previewAgent.license && (
+                    <span className="px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20 text-[10px] font-mono font-bold">
+                      {previewAgent.license}
+                    </span>
+                  )}
+                </div>
+
+                {/* Criador e Repositório no modal */}
+                <div className="flex flex-wrap items-center gap-3 pt-1 text-xs text-slate-600 dark:text-slate-400">
+                  <span className="inline-flex items-center gap-1.5">
+                    <UserCheck className="w-3.5 h-3.5 text-indigo-500" strokeWidth={2} />
+                    <span>Criado por:</span>
+                    {previewAgent.authorUrl || previewAgent.sourceUrl ? (
+                      <a
+                        href={previewAgent.authorUrl || previewAgent.sourceUrl || '#'}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="font-heading font-bold text-indigo-600 dark:text-indigo-400 hover:underline inline-flex items-center gap-1"
+                      >
+                        {previewAgent.author || 'Ver criador'}
+                        <ExternalLink className="w-3 h-3" strokeWidth={2} />
+                      </a>
+                    ) : (
+                      <strong className="font-heading text-slate-800 dark:text-slate-200">
+                        {previewAgent.author || 'Autor local'}
+                      </strong>
+                    )}
+                  </span>
+                  {previewAgent.sourceUrl && (
+                    <a
+                      href={previewAgent.sourceUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 text-cyan-600 dark:text-cyan-400 hover:underline font-heading font-bold"
+                    >
+                      Repositório Original
+                      <ExternalLink className="w-3 h-3" strokeWidth={2} />
+                    </a>
+                  )}
                 </div>
               </div>
               <button
@@ -1834,11 +2098,11 @@ export default function HomePage() {
               </button>
             </div>
 
-            {/* Resumo simples em pt-BR no topo do modal */}
+            {/* Resumo útil em pt-BR no topo do modal */}
             <div className="p-4 rounded-2xl bg-cyan-500/5 border border-cyan-500/20 space-y-2 text-xs sm:text-sm">
               <p className="text-slate-800 dark:text-slate-100 leading-relaxed">
                 <strong className="font-heading font-bold text-cyan-700 dark:text-cyan-400">
-                  O que faz:{' '}
+                  Para que serve:{' '}
                 </strong>
                 {previewAgent.whatItDoes}
               </p>
@@ -1854,25 +2118,40 @@ export default function HomePage() {
               {previewAgent.content}
             </div>
 
-            <div className="flex flex-wrap justify-end gap-3 pt-2">
+            <div className="flex flex-wrap justify-between items-center gap-3 pt-2">
               <button
                 type="button"
-                onClick={() => downloadMd(previewAgent)}
-                className="px-5 py-2.5 rounded-full bg-slate-100 dark:bg-slate-900 hover:bg-slate-200 dark:hover:bg-slate-800 text-xs font-heading font-bold text-slate-800 dark:text-slate-200 transition-colors cursor-pointer"
+                onClick={() => handleEnrichAgents({ names: [previewAgent.name], force: true })}
+                disabled={isEnriching}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 border border-indigo-500/25 text-xs font-heading font-bold transition-colors cursor-pointer disabled:opacity-50"
               >
-                Baixar `.md`
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${isEnriching ? 'animate-spin' : ''}`}
+                  strokeWidth={2}
+                />
+                {isEnriching ? 'Pesquisando...' : 'Pesquisar e Atualizar Info'}
               </button>
-              <GlassCapsuleButton
-                variant="cyan"
-                size="md"
-                onClick={() => {
-                  copyToClipboard(previewAgent.content, 'modal');
-                  setPreviewAgent(null);
-                }}
-                icon={<Copy className="w-4 h-4" strokeWidth={2} />}
-              >
-                Copiar Markdown Completo
-              </GlassCapsuleButton>
+
+              <div className="flex flex-wrap justify-end gap-3">
+                <button
+                  type="button"
+                  onClick={() => downloadMd(previewAgent)}
+                  className="px-5 py-2.5 rounded-full bg-slate-100 dark:bg-slate-900 hover:bg-slate-200 dark:hover:bg-slate-800 text-xs font-heading font-bold text-slate-800 dark:text-slate-200 transition-colors cursor-pointer"
+                >
+                  Baixar `.md`
+                </button>
+                <GlassCapsuleButton
+                  variant="cyan"
+                  size="md"
+                  onClick={() => {
+                    copyToClipboard(previewAgent.content, 'modal');
+                    setPreviewAgent(null);
+                  }}
+                  icon={<Copy className="w-4 h-4" strokeWidth={2} />}
+                >
+                  Copiar Markdown Completo
+                </GlassCapsuleButton>
+              </div>
             </div>
           </div>
         </div>

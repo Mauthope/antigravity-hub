@@ -200,21 +200,17 @@ export class LicenseVerifier {
     ];
     // HEAD automatically resolves the repository default branch (whether main, master or trunk)
     const candidateBranches = Array.from(
-      new Set(['HEAD', branch, 'main', 'master', 'trunk'])
+      new Set(['HEAD', branch, 'main', 'master'])
     ).filter(Boolean);
 
     for (const b of candidateBranches) {
-      for (const file of candidateFiles) {
-        const urls = [
-          `https://raw.githubusercontent.com/${owner}/${repo}/${b}/${file}`,
-          `https://github.com/${owner}/${repo}/raw/${b}/${file}`,
-        ];
-
-        for (const rawUrl of urls) {
+      const results = await Promise.all(
+        candidateFiles.map(async (file) => {
+          const rawUrl = `https://raw.githubusercontent.com/${owner}/${repo}/${b}/${file}`;
           try {
             const res = await fetch(rawUrl, {
               headers,
-              signal: AbortSignal.timeout(5000),
+              signal: AbortSignal.timeout(3500),
             });
             if (res.ok) {
               const text = await res.text();
@@ -223,10 +219,13 @@ export class LicenseVerifier {
               }
             }
           } catch {
-            // ignore network glitch for this candidate and continue
+            // ignore network glitch for this candidate
           }
-        }
-      }
+          return null;
+        })
+      );
+      const found = results.find(Boolean);
+      if (found) return found;
     }
     return null;
   }

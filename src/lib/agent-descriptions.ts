@@ -426,29 +426,65 @@ export function isLikelyEnglish(text?: string | null, mode: 'body' | 'title' = '
   return enScore >= 2 && enScore >= ptScore;
 }
 
-const KNOWN_AGENT_PT: Record<string, { title: string; whatItDoes: string; whenToUse: string }> = {
+export interface CuratedAgentInfo {
+  title: string;
+  whatItDoes: string;
+  whenToUse: string;
+  author: string;
+  authorUrl?: string;
+  sourceUrl?: string;
+  license?: string;
+}
+
+const KNOWN_AGENT_PT: Record<string, CuratedAgentInfo> = {
   'designer-akiom': {
-    title: 'Designer Akiom — Interfaces Modernas',
+    title: 'Designer Akiom — Design System & UI/UX',
     whatItDoes:
-      'Cria e melhora telas com visual moderno (modo claro e escuro), fontes legíveis, botões e cards responsivos, usando apenas ícones limpos sem emojis.',
+      'Aplica a arquitetura visual Neo-Tactile Porcelain & Obsidian Liquid Glass: dual theme claro/escuro, fontes Outfit/Inter com contraste WCAG AAA, cards translúcidos e ícones Lucide sem emojis.',
     whenToUse:
-      'Quando quiser criar uma nova interface, reorganizar um layout ou deixar uma página mais bonita e organizada.',
+      'Quando quiser criar uma nova interface, padronizar um design system ou deixar telas e componentes responsivos e visualmente profissionais.',
+    author: 'Mauthope (Oficial)',
+    authorUrl: 'https://github.com/Mauthope',
+    sourceUrl: 'https://github.com/Mauthope/antigravity-hub/blob/main/agents/designer-akiom.md',
+    license: 'MIT',
   },
   start: {
-    title: 'Start — Começar Projeto do Zero',
+    title: 'Start — Arquiteto SaaS Multi-Tenant',
     whatItDoes:
-      'Define o escopo, pergunta qual agente de design usar, monta a estrutura em Next.js com Tailwind e lista as variáveis para publicar na Vercel.',
+      'Conduz o levantamento de escopo, pede a escolha do agente de design, cria a base Next.js + Tailwind responsiva com isolamento multi-tenant, abre repo no GitHub e lista as variáveis da Vercel (Neon/Supabase).',
     whenToUse:
-      'Sempre que for iniciar um novo site, sistema ou aplicativo do zero.',
+      'Sempre que for iniciar um novo produto, SaaS, plataforma interna ou MVP do zero com foco em produção.',
+    author: 'Mauthope (Oficial)',
+    authorUrl: 'https://github.com/Mauthope',
+    sourceUrl: 'https://github.com/Mauthope/antigravity-hub/blob/main/agents/start.md',
+    license: 'MIT',
+  },
+  hyperframes: {
+    title: 'HyperFrames — Editor de Vídeo em HTML para IA',
+    whatItDoes:
+      'Editor e motor open-source da HeyGen que transforma HTML, CSS, JavaScript e animações (como GSAP) em vídeos MP4 determinísticos quadro a quadro via Chrome headless e FFmpeg.',
+    whenToUse:
+      'Quando quiser criar, editar, legendar ou renderizar vídeos promocionais, demos de produto, slides ou motion graphics via código com agentes de IA.',
+    author: 'HeyGen (@heygen-com)',
+    authorUrl: 'https://github.com/heygen-com',
+    sourceUrl: 'https://github.com/heygen-com/hyperframes',
+    license: 'Apache-2.0',
   },
   img2threejs: {
     title: 'Imagem para Modelo 3D (Three.js)',
     whatItDoes:
-      'Transforma uma imagem de referência (de objeto ou personagem) em um modelo 3D animado feito em código Three.js, pronto para usar.',
+      'Transforma uma imagem de referência (de objeto ou personagem) em código Three.js procedural com geometria, materiais e animação prontos para rodar no navegador.',
     whenToUse:
-      'Quando quiser reconstruir um objeto ou personagem em 3D a partir de uma imagem.',
+      'Quando quiser reconstruir um objeto, cenário ou personagem em 3D interativo a partir de uma imagem.',
+    author: 'Comunidade Open-Source',
   },
 };
+
+export function getCuratedAgentPt(name?: string | null): CuratedAgentInfo | null {
+  if (!name) return null;
+  const cleanName = name.trim().toLowerCase();
+  return KNOWN_AGENT_PT[cleanName] || null;
+}
 
 const SIMPLE_FALLBACK_BY_CATEGORY: Record<
   NormalizedCategory,
@@ -492,9 +528,9 @@ const SIMPLE_FALLBACK_BY_CATEGORY: Record<
   },
   general: {
     whatItDoes:
-      'Assistente especializado pronto para apoiar em tarefas do dia a dia e resolver dúvidas do projeto.',
+      'Agente sem resumo extraído automaticamente — clique em "Pesquisar e Enriquecer" ou no ícone de olho para ver os detalhes.',
     whenToUse:
-      'No chat sempre que precisar de ajuda rápida nesta especialidade.',
+      'Quando precisar executar o fluxo descrito nas instruções completas deste agente.',
   },
 };
 
@@ -510,7 +546,9 @@ export function splitWhatAndWhen(rawWhat?: string | null, rawWhen?: string | nul
   const when = cleanMarkdownText(rawWhen);
   const isGenericWhen =
     !when ||
-    /^invoque no chat quando precisar de aux[ií]lio especializado/i.test(when);
+    /^invoque no chat quando precisar de aux[ií]lio especializado/i.test(when) ||
+    /^no chat sempre que precisar de ajuda r[aá]pida/i.test(when) ||
+    /^invoque no chat para executar tarefas desta especialidade/i.test(when);
 
   if (!isGenericWhen) {
     return { whatItDoes: what, whenToUse: when };
@@ -567,17 +605,18 @@ export function getSimplePtBrDescription(params: {
   const whatIsEn = isLikelyEnglish(split.whatItDoes, 'body');
   const whenIsEn = isLikelyEnglish(split.whenToUse, 'body');
 
-  const whatItDoes = !split.whatItDoes
-    ? fallback.whatItDoes
-    : whatIsEn && !params.skipFallbackOnEnglish
-    ? fallback.whatItDoes
-    : shortenText(split.whatItDoes, 190);
+  // Preserva o texto real extraído (mesmo em inglês enquanto traduz) em vez de mascarar com frase genérica
+  const whatItDoes = split.whatItDoes
+    ? shortenText(split.whatItDoes, 230)
+    : params.skipFallbackOnEnglish
+    ? ''
+    : fallback.whatItDoes;
 
-  const whenToUse = !split.whenToUse
-    ? fallback.whenToUse
-    : whenIsEn && !params.skipFallbackOnEnglish
-    ? fallback.whenToUse
-    : shortenText(split.whenToUse, 150);
+  const whenToUse = split.whenToUse
+    ? shortenText(split.whenToUse, 170)
+    : params.skipFallbackOnEnglish
+    ? ''
+    : fallback.whenToUse;
 
   return {
     title: rawTitle || params.name,

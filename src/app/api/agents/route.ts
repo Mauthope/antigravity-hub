@@ -15,7 +15,18 @@ import {
   updateMarkdownFrontmatterCategory,
 } from '@/lib/db';
 import { AGENT_CATEGORIES } from '@/types';
-import { localizeParsedAgent } from '@/lib/agent-descriptions';
+import {
+  localizeParsedAgent,
+  getCuratedAgentPt,
+  isLikelyEnglish,
+  shortenText,
+} from '@/lib/agent-descriptions';
+import {
+  isStubContent,
+  isLowSignalOrGenericText,
+  translateTextToPtBr,
+  parseGitHubTarget,
+} from '@/lib/agent-research';
 
 export const dynamic = 'force-dynamic';
 
@@ -49,6 +60,85 @@ function ensureAgentsDir(): string {
   return dir;
 }
 
+function buildAgentResponse(params: {
+  id?: number;
+  name: string;
+  fileName: string;
+  rawTitle?: string | null;
+  content: string;
+  category?: string | null;
+  sourceUrl?: string | null;
+  license?: string | null;
+  author?: string | null;
+  authorUrl?: string | null;
+  summaryPt?: string | null;
+  whenToUsePt?: string | null;
+  database: string;
+}) {
+  const curated = getCuratedAgentPt(params.name);
+  const parsed = parseAgentDetails(
+    params.content,
+    params.name,
+    params.category || undefined
+  );
+  const details = localizeParsedAgent(params.name, parsed);
+  const category = String(params.category || details.category || 'general');
+
+  const ghFromSource = parseGitHubTarget(params.sourceUrl || parsed.discoveredSourceUrl);
+  const resolvedAuthor =
+    curated?.author ||
+    params.author ||
+    parsed.author ||
+    (ghFromSource ? `@${ghFromSource.owner}` : null);
+  const resolvedAuthorUrl =
+    curated?.authorUrl ||
+    params.authorUrl ||
+    parsed.authorUrl ||
+    (ghFromSource ? `https://github.com/${ghFromSource.owner}` : null);
+  const resolvedSourceUrl =
+    params.sourceUrl || curated?.sourceUrl || parsed.discoveredSourceUrl || null;
+  const resolvedLicense = params.license || curated?.license || null;
+
+  const hasSavedSummary = Boolean(params.summaryPt && !isLowSignalOrGenericText(params.summaryPt));
+  const hasSavedWhen = Boolean(params.whenToUsePt && !isLowSignalOrGenericText(params.whenToUsePt));
+
+  const title = curated?.title || details.title || params.rawTitle || params.name;
+  const whatItDoes = curated?.whatItDoes || (hasSavedSummary ? String(params.summaryPt) : details.whatItDoes);
+  const whenToUse = curated?.whenToUse || (hasSavedWhen ? String(params.whenToUsePt) : details.whenToUse);
+
+  const needsEnrichment =
+    !curated &&
+    (!resolvedAuthor ||
+      isStubContent(params.content) ||
+      (!hasSavedSummary && isLowSignalOrGenericText(whatItDoes)) ||
+      (!hasSavedWhen && isLowSignalOrGenericText(whenToUse)));
+
+  return {
+    id: params.id,
+    name: params.name,
+    fileName: params.fileName,
+    title,
+    category,
+    whatItDoes,
+    whenToUse,
+    author: resolvedAuthor,
+    authorUrl: resolvedAuthorUrl,
+    summaryPt: hasSavedSummary ? params.summaryPt : curated?.whatItDoes || null,
+    whenToUsePt: hasSavedWhen ? params.whenToUsePt : curated?.whenToUse || null,
+    originalTitle: details.originalTitle || params.rawTitle || params.name,
+    originalWhatItDoes: details.originalWhatItDoes,
+    originalWhenToUse: details.originalWhenToUse,
+    needsTranslation: curated ? false : !hasSavedSummary && details.needsTranslation,
+    needsEnrichment,
+    tags: details.tags,
+    content: params.content,
+    chatCommand: `/${params.name}`,
+    sourceUrl: resolvedSourceUrl,
+    license: resolvedLicense,
+    database: params.database,
+  };
+}
+
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const categoryFilter = searchParams.get('category');
@@ -63,41 +153,29 @@ export async function GET(request: Request) {
       await initDb();
       const sql = neon(resolved.connectionString);
       const rows = await sql`
-        SELECT id, name, title, content, file_name, category, source_url, license, created_at, updated_at
+        SELECT id, name, title, content, file_name, category, source_url, license,
+               author, author_url, summary_pt, when_to_use_pt, created_at, updated_at
         FROM agents
         ORDER BY id DESC;
       `;
 
-      let allAgents = (rows || []).map((r) => {
-        const details = localizeParsedAgent(
-          String(r.name),
-          parseAgentDetails(
-            String(r.content),
-            String(r.name),
-            r.category ? String(r.category) : undefined
-          )
-        );
-        const category = String(r.category || details.category || 'general');
-        return {
-          id: r.id,
-          name: r.name,
-          fileName: r.file_name,
-          title: details.title || r.title,
-          category,
-          whatItDoes: details.whatItDoes,
-          whenToUse: details.whenToUse,
-          originalTitle: details.originalTitle || r.title,
-          originalWhatItDoes: details.originalWhatItDoes,
-          originalWhenToUse: details.originalWhenToUse,
-          needsTranslation: details.needsTranslation,
-          tags: details.tags,
-          content: r.content,
-          chatCommand: `/${r.name}`,
-          sourceUrl: r.source_url,
-          license: r.license,
+      const allAgents = (rows || []).map((r) =>
+        buildAgentResponse({
+          id: Number(r.id),
+          name: String(r.name),
+          fileName: String(r.file_name),
+          rawTitle: r.title ? String(r.title) : null,
+          content: String(r.content),
+          category: r.category ? String(r.category) : null,
+          sourceUrl: r.source_url ? String(r.source_url) : null,
+          license: r.license ? String(r.license) : null,
+          author: r.author ? String(r.author) : null,
+          authorUrl: r.author_url ? String(r.author_url) : null,
+          summaryPt: r.summary_pt ? String(r.summary_pt) : null,
+          whenToUsePt: r.when_to_use_pt ? String(r.when_to_use_pt) : null,
           database: 'Neon PostgreSQL',
-        };
-      });
+        })
+      );
 
       // Contagem por categoria antes do filtro
       const categoryCounts: Record<string, number> = { all: allAgents.length };
@@ -115,6 +193,7 @@ export async function GET(request: Request) {
             a.name.toLowerCase().includes(searchQuery) ||
             a.title.toLowerCase().includes(searchQuery) ||
             a.whatItDoes.toLowerCase().includes(searchQuery) ||
+            (a.author && a.author.toLowerCase().includes(searchQuery)) ||
             a.category.toLowerCase().includes(searchQuery)
         );
       }
@@ -144,7 +223,7 @@ export async function GET(request: Request) {
   // 2. Fallback to local files in agents/ (with databaseConnected strictly false!)
   try {
     const dir = ensureAgentsDir();
-    let allAgents: any[] = [];
+    let allAgents: ReturnType<typeof buildAgentResponse>[] = [];
 
     if (fs.existsSync(dir)) {
       const files = fs.readdirSync(dir).filter((f) => f.endsWith('.md'));
@@ -154,55 +233,36 @@ export async function GET(request: Request) {
             const filePath = path.join(/*turbopackIgnore: true*/ dir, fileName);
             const content = fs.readFileSync(/*turbopackIgnore: true*/ filePath, 'utf-8');
             const name = fileName.replace(/\.md$/, '');
-            const details = localizeParsedAgent(name, parseAgentDetails(content, name));
-
-            return {
+            return buildAgentResponse({
               name,
               fileName,
-              title: details.title,
-              category: details.category,
-              whatItDoes: details.whatItDoes,
-              whenToUse: details.whenToUse,
-              originalTitle: details.originalTitle,
-              originalWhatItDoes: details.originalWhatItDoes,
-              originalWhenToUse: details.originalWhenToUse,
-              needsTranslation: details.needsTranslation,
-              tags: details.tags,
               content,
-              chatCommand: `/${name}`,
               database: 'Cache Local',
-            };
+            });
           } catch {
             return null;
           }
         })
-        .filter(Boolean);
+        .filter((item): item is ReturnType<typeof buildAgentResponse> => Boolean(item));
     }
 
     // Garante que agentes oficiais do repositório (ex: start, designer-akiom) apareçam mesmo em /tmp na Vercel
     for (const bundled of loadBundledAgentsFromRepo()) {
       if (!allAgents.some((a) => a.name === bundled.name)) {
-        const details = localizeParsedAgent(
-          bundled.name,
-          parseAgentDetails(bundled.content, bundled.name, bundled.category)
+        allAgents.push(
+          buildAgentResponse({
+            name: bundled.name,
+            fileName: bundled.fileName,
+            rawTitle: bundled.title,
+            content: bundled.content,
+            category: bundled.category,
+            sourceUrl: bundled.sourceUrl,
+            license: bundled.license,
+            author: bundled.author,
+            authorUrl: bundled.authorUrl,
+            database: 'Catálogo Oficial',
+          })
         );
-        allAgents.push({
-          name: bundled.name,
-          fileName: bundled.fileName,
-          title: details.title || bundled.title,
-          category: bundled.category,
-          whatItDoes: details.whatItDoes,
-          whenToUse: details.whenToUse,
-          originalTitle: details.originalTitle,
-          originalWhatItDoes: details.originalWhatItDoes,
-          originalWhenToUse: details.originalWhenToUse,
-          needsTranslation: details.needsTranslation,
-          tags: details.tags,
-          content: bundled.content,
-          chatCommand: `/${bundled.name}`,
-          license: bundled.license,
-          database: 'Catálogo Oficial',
-        });
       }
     }
 
@@ -221,6 +281,7 @@ export async function GET(request: Request) {
           a.name.toLowerCase().includes(searchQuery) ||
           a.title.toLowerCase().includes(searchQuery) ||
           a.whatItDoes.toLowerCase().includes(searchQuery) ||
+          (a.author && a.author.toLowerCase().includes(searchQuery)) ||
           a.category.toLowerCase().includes(searchQuery)
       );
     }
@@ -286,37 +347,40 @@ export async function POST(request: Request) {
             .replace(/[^a-z0-9_-]/g, '-')
             .replace(/^-|-$/g, '') || 'custom-agent';
         const fileName = `${cleanName}.md`;
-        const details = localizeParsedAgent(
-          cleanName,
-          parseAgentDetails(String(item.content), cleanName, item.category)
-        );
-        const category = item.category || details.category;
+        const parsed = parseAgentDetails(String(item.content), cleanName, item.category);
+        const category = item.category || parsed.category;
 
         const { row } = await upsertAgentInDb({
           name: cleanName,
-          title: item.title || details.title,
+          title: item.title || parsed.title,
           content: String(item.content),
           fileName,
           category,
-          sourceUrl: item.sourceUrl || null,
+          sourceUrl: item.sourceUrl || parsed.discoveredSourceUrl || null,
           license: item.license || null,
+          author: item.author || parsed.author || null,
+          authorUrl: item.authorUrl || parsed.authorUrl || null,
+          summaryPt: item.summaryPt || null,
+          whenToUsePt: item.whenToUsePt || null,
         });
 
-        syncedAgents.push({
-          id: row.id,
-          name: row.name,
-          fileName: row.file_name,
-          title: row.title || details.title,
-          category: row.category || category,
-          whatItDoes: details.whatItDoes,
-          whenToUse: details.whenToUse,
-          tags: details.tags,
-          chatCommand: `/${row.name}`,
-          content: row.content,
-          sourceUrl: row.source_url,
-          license: row.license,
-          database: 'Neon PostgreSQL',
-        });
+        syncedAgents.push(
+          buildAgentResponse({
+            id: row.id,
+            name: row.name,
+            fileName: row.file_name,
+            rawTitle: row.title,
+            content: row.content,
+            category: row.category || category,
+            sourceUrl: row.source_url,
+            license: row.license,
+            author: row.author,
+            authorUrl: row.author_url,
+            summaryPt: row.summary_pt,
+            whenToUsePt: row.when_to_use_pt,
+            database: 'Neon PostgreSQL',
+          })
+        );
       }
 
       return NextResponse.json({
@@ -327,7 +391,15 @@ export async function POST(request: Request) {
       });
     }
 
-    const { name, content, category: reqCategory, sourceUrl, license } = body;
+    const {
+      name,
+      content,
+      category: reqCategory,
+      sourceUrl: reqSourceUrl,
+      license,
+      author: reqAuthor,
+      authorUrl: reqAuthorUrl,
+    } = body;
 
     if (!name || !content) {
       return NextResponse.json(
@@ -342,11 +414,51 @@ export async function POST(request: Request) {
         .replace(/[^a-z0-9_-]/g, '-')
         .replace(/^-|-$/g, '') || 'custom-agent';
     const fileName = `${cleanName}.md`;
-    const details = localizeParsedAgent(
-      cleanName,
-      parseAgentDetails(String(content), cleanName, reqCategory)
-    );
+    const parsed = parseAgentDetails(String(content), cleanName, reqCategory);
+    const details = localizeParsedAgent(cleanName, parsed);
     const category = reqCategory || details.category;
+    const curated = getCuratedAgentPt(cleanName);
+
+    const sourceUrl = reqSourceUrl || curated?.sourceUrl || parsed.discoveredSourceUrl || null;
+    const ghTarget = parseGitHubTarget(sourceUrl);
+    const author =
+      (reqAuthor && String(reqAuthor).trim()) ||
+      curated?.author ||
+      parsed.author ||
+      (ghTarget ? `@${ghTarget.owner}` : 'Upload Local');
+    const authorUrl =
+      (reqAuthorUrl && String(reqAuthorUrl).trim()) ||
+      curated?.authorUrl ||
+      parsed.authorUrl ||
+      (ghTarget ? `https://github.com/${ghTarget.owner}` : null);
+
+    // Traduz resumo e quando usar para pt-BR imediatamente no salvamento quando estiver em inglês
+    let summaryPt: string | null = curated?.whatItDoes || null;
+    let whenToUsePt: string | null = curated?.whenToUse || null;
+    let finalTitle = curated?.title || details.title;
+
+    if (!curated) {
+      if (details.originalWhatItDoes && !isLowSignalOrGenericText(details.originalWhatItDoes)) {
+        if (isLikelyEnglish(details.originalWhatItDoes, 'body')) {
+          const t = await translateTextToPtBr(details.originalWhatItDoes, 380);
+          summaryPt = t ? shortenText(t, 240) : details.originalWhatItDoes;
+        } else {
+          summaryPt = shortenText(details.originalWhatItDoes, 240);
+        }
+      }
+      if (details.originalWhenToUse && !isLowSignalOrGenericText(details.originalWhenToUse)) {
+        if (isLikelyEnglish(details.originalWhenToUse, 'body')) {
+          const t = await translateTextToPtBr(details.originalWhenToUse, 280);
+          whenToUsePt = t ? shortenText(t, 180) : details.originalWhenToUse;
+        } else {
+          whenToUsePt = shortenText(details.originalWhenToUse, 180);
+        }
+      }
+      if (finalTitle && isLikelyEnglish(finalTitle, 'title')) {
+        const t = await translateTextToPtBr(finalTitle, 120);
+        if (t) finalTitle = shortenText(t, 90);
+      }
+    }
 
     let savedInNeon = false;
     let dbRowId: number | undefined;
@@ -356,12 +468,16 @@ export async function POST(request: Request) {
       try {
         const { row } = await upsertAgentInDb({
           name: cleanName,
-          title: details.title,
+          title: finalTitle,
           content: String(content),
           fileName,
           category,
-          sourceUrl: sourceUrl || null,
-          license: license || null,
+          sourceUrl,
+          license: license || curated?.license || null,
+          author,
+          authorUrl,
+          summaryPt,
+          whenToUsePt,
         });
         savedInNeon = true;
         dbRowId = row.id;
@@ -388,6 +504,22 @@ export async function POST(request: Request) {
       // ignore em disco somente leitura
     }
 
+    const agentResponse = buildAgentResponse({
+      id: dbRowId,
+      name: cleanName,
+      fileName,
+      rawTitle: finalTitle,
+      content: String(content),
+      category,
+      sourceUrl,
+      license: license || curated?.license || null,
+      author,
+      authorUrl,
+      summaryPt,
+      whenToUsePt,
+      database: savedInNeon ? 'Neon PostgreSQL' : 'Cache Local',
+    });
+
     return NextResponse.json(
       {
         success: true,
@@ -396,25 +528,7 @@ export async function POST(request: Request) {
         warning: !savedInNeon
           ? 'DATABASE_URL não configurada no servidor. O agente foi salvo apenas localmente no navegador e a tabela no Neon permanecerá vazia até conectar a variável na Vercel e fazer Redeploy.'
           : undefined,
-        agent: {
-          id: dbRowId,
-          name: cleanName,
-          fileName,
-          title: details.title,
-          category,
-          whatItDoes: details.whatItDoes,
-          whenToUse: details.whenToUse,
-          originalTitle: details.originalTitle,
-          originalWhatItDoes: details.originalWhatItDoes,
-          originalWhenToUse: details.originalWhenToUse,
-          needsTranslation: details.needsTranslation,
-          tags: details.tags,
-          chatCommand: `/${cleanName}`,
-          content: String(content),
-          sourceUrl,
-          license,
-          database: savedInNeon ? 'Neon PostgreSQL' : 'Cache Local',
-        },
+        agent: agentResponse,
       },
       { status: 201 }
     );
@@ -584,29 +698,21 @@ export async function PATCH(request: Request) {
       try {
         const { row } = await updateAgentCategoryInDb(cleanName, validCategory);
         updatedInDb = true;
-        const details = localizeParsedAgent(
-          row.name,
-          parseAgentDetails(row.content, row.name, row.category || validCategory)
-        );
-        updatedAgent = {
+        updatedAgent = buildAgentResponse({
           id: row.id,
           name: row.name,
           fileName: row.file_name,
-          title: details.title || row.title,
-          category: row.category || validCategory,
-          whatItDoes: details.whatItDoes,
-          whenToUse: details.whenToUse,
-          originalTitle: details.originalTitle,
-          originalWhatItDoes: details.originalWhatItDoes,
-          originalWhenToUse: details.originalWhenToUse,
-          needsTranslation: details.needsTranslation,
-          tags: details.tags,
+          rawTitle: row.title,
           content: row.content,
-          chatCommand: `/${row.name}`,
+          category: row.category || validCategory,
           sourceUrl: row.source_url,
           license: row.license,
+          author: row.author,
+          authorUrl: row.author_url,
+          summaryPt: row.summary_pt,
+          whenToUsePt: row.when_to_use_pt,
           database: 'Neon PostgreSQL',
-        };
+        });
       } catch (dbErr) {
         console.error('[PATCH /api/agents] Erro no Neon DB:', dbErr);
       }
@@ -622,26 +728,13 @@ export async function PATCH(request: Request) {
         const newContent = updateMarkdownFrontmatterCategory(content, validCategory);
         fs.writeFileSync(/*turbopackIgnore: true*/ filePath, newContent, 'utf-8');
         if (!updatedAgent) {
-          const details = localizeParsedAgent(
-            cleanName,
-            parseAgentDetails(newContent, cleanName, validCategory)
-          );
-          updatedAgent = {
+          updatedAgent = buildAgentResponse({
             name: cleanName,
             fileName: `${cleanName}.md`,
-            title: details.title,
-            category: validCategory,
-            whatItDoes: details.whatItDoes,
-            whenToUse: details.whenToUse,
-            originalTitle: details.originalTitle,
-            originalWhatItDoes: details.originalWhatItDoes,
-            originalWhenToUse: details.originalWhenToUse,
-            needsTranslation: details.needsTranslation,
-            tags: details.tags,
             content: newContent,
-            chatCommand: `/${cleanName}`,
+            category: validCategory,
             database: 'Cache Local',
-          };
+          });
         }
       } catch {
         // ignore

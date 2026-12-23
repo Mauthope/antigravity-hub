@@ -9,6 +9,10 @@ export interface DbAgent {
   category?: string | null;
   source_url?: string | null;
   license?: string | null;
+  author?: string | null;
+  author_url?: string | null;
+  summary_pt?: string | null;
+  when_to_use_pt?: string | null;
   created_at?: string;
   updated_at?: string;
 }
@@ -154,6 +158,9 @@ export function loadBundledAgentsFromRepo(): Array<{
   fileName: string;
   category: string;
   license: string;
+  author: string;
+  authorUrl: string;
+  sourceUrl: string;
 }> {
   try {
     if (typeof process === 'undefined' || typeof (process as any).getBuiltinModule !== 'function') {
@@ -179,6 +186,9 @@ export function loadBundledAgentsFromRepo(): Array<{
       fileName: string;
       category: string;
       license: string;
+      author: string;
+      authorUrl: string;
+      sourceUrl: string;
     }> = [];
 
     for (const fileName of files) {
@@ -197,6 +207,9 @@ export function loadBundledAgentsFromRepo(): Array<{
           fileName,
           category: details.category,
           license,
+          author: 'Mauthope (Oficial)',
+          authorUrl: 'https://github.com/Mauthope',
+          sourceUrl: `https://github.com/Mauthope/antigravity-hub/blob/main/agents/${fileName}`,
         });
       } catch {
         // ignore invalid file
@@ -232,29 +245,41 @@ export async function initDb(): Promise<ResolvedDbEnv | null> {
         category VARCHAR(100) DEFAULT 'general',
         source_url VARCHAR(500),
         license VARCHAR(100),
+        author VARCHAR(255),
+        author_url VARCHAR(500),
+        summary_pt TEXT,
+        when_to_use_pt TEXT,
         created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
         updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
       );
     `;
-    await sql`
-      ALTER TABLE agents ADD COLUMN IF NOT EXISTS category VARCHAR(100) DEFAULT 'general';
-    `;
+    await sql`ALTER TABLE agents ADD COLUMN IF NOT EXISTS category VARCHAR(100) DEFAULT 'general';`;
+    await sql`ALTER TABLE agents ADD COLUMN IF NOT EXISTS author VARCHAR(255);`;
+    await sql`ALTER TABLE agents ADD COLUMN IF NOT EXISTS author_url VARCHAR(500);`;
+    await sql`ALTER TABLE agents ADD COLUMN IF NOT EXISTS summary_pt TEXT;`;
+    await sql`ALTER TABLE agents ADD COLUMN IF NOT EXISTS when_to_use_pt TEXT;`;
 
     // Sincroniza agentes nativos do repositório (sem sobrescrever edições já feitas no banco)
     const bundled = loadBundledAgentsFromRepo();
     for (const agent of bundled) {
       await sql`
-        INSERT INTO agents (name, title, content, file_name, category, license, updated_at)
+        INSERT INTO agents (name, title, content, file_name, category, source_url, license, author, author_url, updated_at)
         VALUES (
           ${agent.name},
-          ${agent.title},
+          ${agent.title.slice(0, 250)},
           ${agent.content},
           ${agent.fileName},
           ${agent.category},
+          ${agent.sourceUrl},
           ${agent.license},
+          ${agent.author},
+          ${agent.authorUrl},
           CURRENT_TIMESTAMP
         )
-        ON CONFLICT (name) DO NOTHING;
+        ON CONFLICT (name) DO UPDATE SET
+          author = COALESCE(agents.author, EXCLUDED.author),
+          author_url = COALESCE(agents.author_url, EXCLUDED.author_url),
+          source_url = COALESCE(agents.source_url, EXCLUDED.source_url);
       `;
     }
 
@@ -373,40 +398,127 @@ export function detectAgentCategory(
   return 'general';
 }
 
+function parseSimpleFrontmatter(rawYaml: string): Record<string, string> {
+  const result: Record<string, string> = {};
+  const lines = rawYaml.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const m = line.match(/^([a-zA-Z0-9_-]+):\s*(.*)$/);
+    if (!m) continue;
+    const key = m[1].trim().toLowerCase();
+    const val = m[2].trim();
+    if (val === '>' || val === '>-' || val === '|' || val === '|-') {
+      const blockLines: string[] = [];
+      for (let j = i + 1; j < lines.length; j++) {
+        const sub = lines[j];
+        if (/^[a-zA-Z0-9_-]+:\s*/.test(sub) && !/^\s+/.test(sub)) break;
+        blockLines.push(sub.trim());
+        i = j;
+      }
+      result[key] = blockLines.filter(Boolean).join(' ').trim();
+    } else {
+      result[key] = val.replace(/^["']|["']$/g, '').trim();
+    }
+  }
+  return result;
+}
+
+function isStubLineOrText(text: string): boolean {
+  const clean = text.trim();
+  if (clean.length < 18) return true;
+  return (
+    /instructions?\s+for\s+this\s+repo(?:sitory)?\s+live\s+in\s+(?:claude|agents|readme)\.md/i.test(clean) ||
+    /this\s+(?:file|one)\s+is\s+a\s+pointer/i.test(clean) ||
+    /apply\s+to\s+every\s+agent\s+working\s+here/i.test(clean)
+  );
+}
+
+function extractCleanBodyProse(bodyContent: string): string {
+  const stripped = bodyContent
+    .replace(/```[\s\S]*?```/g, '\n')
+    .replace(/<!--[\s\S]*?-->/g, '\n');
+  const lines = stripped.split(/\r?\n/);
+  const parts: string[] = [];
+  let len = 0;
+
+  for (const raw of lines) {
+    let line = raw.trim();
+    if (!line) {
+      if (parts.length > 0 && len >= 60) break;
+      continue;
+    }
+    if (line.startsWith('>')) line = line.replace(/^>+\s*/, '').trim();
+    if (
+      /^#{1,6}\s/.test(line) ||
+      /^<\/?[a-z][^>]*>/i.test(line) ||
+      /^!?\[!\[/.test(line) ||
+      /^!\[.*\]\(.*\)$/.test(line) ||
+      /^[-*_]{3,}$/.test(line) ||
+      /^\|.*\|$/.test(line) ||
+      /^(?:npm|npx|yarn|pnpm|pip|uvx|curl|git|cd|docker)\s+/i.test(line) ||
+      /^https?:\/\/\S+$/i.test(line)
+    ) {
+      continue;
+    }
+    if (/^[-*+]\s+/.test(line)) {
+      if (parts.length === 0) continue;
+      line = line.replace(/^[-*+]\s+/, '').replace(/\.$/, '') + '.';
+    }
+    const clean = line.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/[*_`>#~]+/g, '').trim();
+    if (isStubLineOrText(clean)) continue;
+    parts.push(clean);
+    len += clean.length;
+    if (len >= 240) break;
+  }
+
+  return parts.join(' ').trim();
+}
+
 export function parseAgentDetails(
   content: string,
   name: string,
   explicitCategory?: string
 ) {
-  // Strip YAML frontmatter for body heading matching while still scanning frontmatter for description/category
-  const fmMatch = content.match(/^---\r?\n([\s\S]*?)\r?\n---/);
-  const frontmatter = fmMatch ? fmMatch[1] : '';
-  const bodyContent = fmMatch ? content.slice(fmMatch[0].length) : content;
+  const fmMatch = content.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
+  const fm = fmMatch ? parseSimpleFrontmatter(fmMatch[1]) : {};
+  const bodyContent = fmMatch ? fmMatch[2] : content;
 
   const titleMatch = bodyContent.match(/^#+\s*(.+)$/m);
-  const rawTitle = titleMatch ? titleMatch[1].replace(/\(`.*`\)/, '').replace(/`/g, '').trim() : name;
+  const rawTitle =
+    fm.title ||
+    fm.display_name ||
+    (titleMatch ? titleMatch[1].replace(/\(`.*`\)/, '').replace(/`/g, '').trim() : name);
 
   const whatMatch = bodyContent.match(
-    /##\s*(?:O Que Este Agente Faz|What (?:It|This Agent) Does|Overview|Summary|About)\s*([\s\S]*?)(?=\n##|$)/i
+    /##\s*(?:O Que Este Agente Faz|Para Que Serve|What (?:It|This Agent|This Skill) Does|Overview|Summary|About)\s*([\s\S]*?)(?=\n##|$)/i
   );
+
   let rawWhatItDoes = '';
-  if (whatMatch) {
-    rawWhatItDoes = whatMatch[1].trim();
+  if (fm.description && !isStubLineOrText(fm.description)) {
+    rawWhatItDoes = fm.description;
+  } else if (whatMatch && !isStubLineOrText(whatMatch[1])) {
+    rawWhatItDoes = extractCleanBodyProse(whatMatch[1]) || whatMatch[1].trim();
   } else {
-    const fmDesc = frontmatter.match(/^description:\s*["']?(.+?)["']?\s*$/im) ||
-      content.match(/^description:\s*["']?(.+?)["']?\s*$/im);
-    if (fmDesc) {
-      rawWhatItDoes = fmDesc[1].trim();
-    } else {
-      const pMatch = bodyContent.match(/^#+.*\n+([^#\n]+)/m);
-      rawWhatItDoes = pMatch ? pMatch[1].trim() : '';
-    }
+    rawWhatItDoes = extractCleanBodyProse(bodyContent);
   }
 
   const whenMatch = bodyContent.match(
-    /##\s*(?:Quando Usar|When to Use|Usage|Best For)\s*([\s\S]*?)(?=\n##|$)/i
+    /##\s*(?:Quando Usar|When to Use|When to Use This Skill|Usage|Best For|Use Cases)\s*([\s\S]*?)(?=\n##|$)/i
   );
-  const rawWhenToUse = whenMatch ? whenMatch[1].trim() : '';
+  const rawWhenToUse = whenMatch ? (extractCleanBodyProse(whenMatch[1]) || whenMatch[1].trim()) : '';
+
+  const rawRepo = fm.repository || fm.homepage || fm.url || '';
+  const ghMatch =
+    rawRepo.match(/github\.com\/([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.-]+)/i) ||
+    bodyContent.match(/https?:\/\/github\.com\/([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.-]+)/i);
+
+  const ghOwner = ghMatch && !/your-username|usuario|owner/i.test(ghMatch[1]) ? ghMatch[1] : null;
+  const ghRepo = ghOwner && ghMatch ? ghMatch[2].replace(/\.git$/, '').replace(/[?#].*$/, '') : null;
+
+  const author = fm.author || fm.creator || fm.created_by || (ghOwner ? `@${ghOwner}` : null);
+  const authorUrl = ghOwner ? `https://github.com/${ghOwner}` : null;
+  const discoveredSourceUrl =
+    rawRepo || (ghOwner && ghRepo ? `https://github.com/${ghOwner}/${ghRepo}` : null);
 
   const category = detectAgentCategory(name, content, explicitCategory);
   const title = rawTitle || name;
@@ -444,6 +556,9 @@ export function parseAgentDetails(
     whenToUse,
     tags,
     category,
+    author,
+    authorUrl,
+    discoveredSourceUrl,
     originalTitle: title,
     originalWhatItDoes: rawWhatItDoes,
     originalWhenToUse: rawWhenToUse,
@@ -459,6 +574,10 @@ export async function upsertAgentInDb(params: {
   category?: string | null;
   sourceUrl?: string | null;
   license?: string | null;
+  author?: string | null;
+  authorUrl?: string | null;
+  summaryPt?: string | null;
+  whenToUsePt?: string | null;
 }): Promise<{ row: DbAgent; dbMeta: ResolvedDbEnv }> {
   const resolved = await initDb();
   if (!resolved) {
@@ -466,18 +585,34 @@ export async function upsertAgentInDb(params: {
   }
 
   const category = params.category || detectAgentCategory(params.name, params.content);
+  const safeName = params.name.slice(0, 250);
+  const safeTitle = (params.title || params.name).slice(0, 250);
+  const safeFileName = params.fileName.slice(0, 250);
+  const safeSourceUrl = params.sourceUrl ? params.sourceUrl.slice(0, 495) : null;
+  const safeLicense = params.license ? params.license.slice(0, 95) : null;
+  const safeAuthor = params.author ? params.author.slice(0, 250) : null;
+  const safeAuthorUrl = params.authorUrl ? params.authorUrl.slice(0, 495) : null;
+  const safeSummaryPt = params.summaryPt ? params.summaryPt.trim() : null;
+  const safeWhenPt = params.whenToUsePt ? params.whenToUsePt.trim() : null;
 
   const sql = neon(resolved.connectionString);
   const rows = await sql`
-    INSERT INTO agents (name, title, content, file_name, category, source_url, license, updated_at)
+    INSERT INTO agents (
+      name, title, content, file_name, category, source_url, license,
+      author, author_url, summary_pt, when_to_use_pt, updated_at
+    )
     VALUES (
-      ${params.name},
-      ${params.title},
+      ${safeName},
+      ${safeTitle},
       ${params.content},
-      ${params.fileName},
+      ${safeFileName},
       ${category},
-      ${params.sourceUrl || null},
-      ${params.license || null},
+      ${safeSourceUrl},
+      ${safeLicense},
+      ${safeAuthor},
+      ${safeAuthorUrl},
+      ${safeSummaryPt},
+      ${safeWhenPt},
       CURRENT_TIMESTAMP
     )
     ON CONFLICT (name) DO UPDATE SET
@@ -487,8 +622,12 @@ export async function upsertAgentInDb(params: {
       category = COALESCE(EXCLUDED.category, agents.category, 'general'),
       source_url = COALESCE(EXCLUDED.source_url, agents.source_url),
       license = COALESCE(EXCLUDED.license, agents.license),
+      author = COALESCE(EXCLUDED.author, agents.author),
+      author_url = COALESCE(EXCLUDED.author_url, agents.author_url),
+      summary_pt = COALESCE(EXCLUDED.summary_pt, agents.summary_pt),
+      when_to_use_pt = COALESCE(EXCLUDED.when_to_use_pt, agents.when_to_use_pt),
       updated_at = CURRENT_TIMESTAMP
-    RETURNING id, name, title, content, file_name, category, source_url, license, created_at, updated_at;
+    RETURNING id, name, title, content, file_name, category, source_url, license, author, author_url, summary_pt, when_to_use_pt, created_at, updated_at;
   `;
 
   if (!rows || rows.length === 0) {
@@ -499,6 +638,47 @@ export async function upsertAgentInDb(params: {
     row: rows[0] as DbAgent,
     dbMeta: resolved,
   };
+}
+
+export async function updateAgentEnrichmentInDb(params: {
+  name: string;
+  title?: string | null;
+  author?: string | null;
+  authorUrl?: string | null;
+  sourceUrl?: string | null;
+  license?: string | null;
+  summaryPt?: string | null;
+  whenToUsePt?: string | null;
+  content?: string | null;
+}): Promise<{ row: DbAgent; dbMeta: ResolvedDbEnv } | null> {
+  const resolved = await initDb();
+  if (!resolved) return null;
+
+  const sql = neon(resolved.connectionString);
+  const safeTitle = params.title ? params.title.slice(0, 250) : null;
+  const safeAuthor = params.author ? params.author.slice(0, 250) : null;
+  const safeAuthorUrl = params.authorUrl ? params.authorUrl.slice(0, 495) : null;
+  const safeSourceUrl = params.sourceUrl ? params.sourceUrl.slice(0, 495) : null;
+  const safeLicense = params.license ? params.license.slice(0, 95) : null;
+
+  const rows = await sql`
+    UPDATE agents
+    SET
+      title = COALESCE(${safeTitle}, title),
+      author = COALESCE(${safeAuthor}, author),
+      author_url = COALESCE(${safeAuthorUrl}, author_url),
+      source_url = COALESCE(${safeSourceUrl}, source_url),
+      license = COALESCE(${safeLicense}, license),
+      summary_pt = COALESCE(${params.summaryPt || null}, summary_pt),
+      when_to_use_pt = COALESCE(${params.whenToUsePt || null}, when_to_use_pt),
+      content = COALESCE(${params.content || null}, content),
+      updated_at = CURRENT_TIMESTAMP
+    WHERE name = ${params.name}
+    RETURNING id, name, title, content, file_name, category, source_url, license, author, author_url, summary_pt, when_to_use_pt, created_at, updated_at;
+  `;
+
+  if (!rows || rows.length === 0) return null;
+  return { row: rows[0] as DbAgent, dbMeta: resolved };
 }
 
 /**
@@ -539,7 +719,7 @@ export async function updateAgentCategoryInDb(
     UPDATE agents
     SET category = ${validCategory}, updated_at = CURRENT_TIMESTAMP
     WHERE name = ${cleanName}
-    RETURNING id, name, title, content, file_name, category, source_url, license, created_at, updated_at;
+    RETURNING id, name, title, content, file_name, category, source_url, license, author, author_url, summary_pt, when_to_use_pt, created_at, updated_at;
   `;
 
   if (!rows || rows.length === 0) {

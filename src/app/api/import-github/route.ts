@@ -3,8 +3,20 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { LicenseVerifier } from '@/license/verifier';
-import { parseAgentDetails, resolveDatabaseEnv, upsertAgentInDb } from '@/lib/db';
+import {
+  parseAgentDetails,
+  resolveDatabaseEnv,
+  upsertAgentInDb,
+} from '@/lib/db';
 import { localizeParsedAgent } from '@/lib/agent-descriptions';
+import {
+  parseGitHubTarget,
+  parseYamlFrontmatter,
+  fetchBestGitHubDocs,
+  fetchGitHubRepoIntel,
+  isStubContent,
+  researchAndEnrichAgent,
+} from '@/lib/agent-research';
 
 export const dynamic = 'force-dynamic';
 
@@ -23,6 +35,53 @@ function getAgentsDir(): string {
   }
 }
 
+function getGitHubHeaders(): Record<string, string> {
+  const headers: Record<string, string> = {
+    'User-Agent': 'Antigravity-Hub/1.0',
+  };
+  const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
+  if (token && token.trim().length > 0) {
+    headers['Authorization'] = `Bearer ${token.trim()}`;
+  }
+  return headers;
+}
+
+async function discoverFirstSkillInDir(
+  owner: string,
+  repo: string,
+  dirPath: string,
+  branch: string,
+  headers: Record<string, string>
+): Promise<{ path: string; content: string } | null> {
+  try {
+    const apiUrl = `https://api.github.com/repos/${owner}/${repo}/contents/${dirPath}?ref=${encodeURIComponent(
+      branch
+    )}`;
+    const res = await fetch(apiUrl, {
+      headers: { ...headers, Accept: 'application/vnd.github.v3+json' },
+      signal: AbortSignal.timeout(4500),
+    });
+    if (!res.ok) return null;
+    const entries = (await res.json()) as Array<{ name: string; type: string; path: string }>;
+    if (!Array.isArray(entries)) return null;
+
+    const dirs = entries.filter((e) => e.type === 'dir').slice(0, 5);
+    for (const d of dirs) {
+      const skillUrl = `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${d.path}/SKILL.md`;
+      const sRes = await fetch(skillUrl, { headers, signal: AbortSignal.timeout(4000) });
+      if (sRes.ok) {
+        const text = await sRes.text();
+        if (text && text.trim().length > 30 && !isStubContent(text)) {
+          return { path: `${d.path}/SKILL.md`, content: text };
+        }
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
 export async function POST(request: Request) {
   try {
     const { url, category: reqCategory } = await request.json();
@@ -32,30 +91,157 @@ export async function POST(request: Request) {
     }
 
     const cleanUrl = url.trim();
+    const target = parseGitHubTarget(cleanUrl);
 
-    // Parse owner, repo and optional direct file/subpath
-    const blobOrTreeMatch = cleanUrl.match(
-      /github\.com\/([^\/]+)\/([^\/]+)\/(?:blob|tree)\/([^\/]+)\/(.+)/i
-    );
-    const repoMatch =
-      cleanUrl.match(/github\.com\/([^\/]+)\/([^\/?#]+)/i) ||
-      cleanUrl.match(/^([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.-]+)$/);
-
-    if (!repoMatch && !blobOrTreeMatch) {
-      return NextResponse.json({ error: 'URL do GitHub inválida' }, { status: 400 });
+    if (!target) {
+      return NextResponse.json(
+        {
+          error:
+            'URL do GitHub inválida. Aceita github.com/dono/repo, links /blob/ ou /tree/, raw.githubusercontent.com, Gists ou dono/repo.',
+        },
+        { status: 400 }
+      );
     }
 
-    const owner = blobOrTreeMatch ? blobOrTreeMatch[1] : repoMatch![1];
-    const repo = (blobOrTreeMatch ? blobOrTreeMatch[2] : repoMatch![2]).replace(/\.git$/, '');
-    const explicitBranch = blobOrTreeMatch ? blobOrTreeMatch[3] : undefined;
-    const explicitSubpath = blobOrTreeMatch ? blobOrTreeMatch[4].replace(/\/$/, '') : '';
+    const headers = getGitHubHeaders();
+
+    // Suporte para GitHub Gists
+    if (target.isGist && target.gistId) {
+      const gistRes = await fetch(`https://api.github.com/gists/${target.gistId}`, {
+        headers: { ...headers, Accept: 'application/vnd.github.v3+json' },
+        signal: AbortSignal.timeout(6000),
+      });
+      if (!gistRes.ok) {
+        return NextResponse.json(
+          { valid: false, error: `Falha ao acessar Gist (${gistRes.status}).` },
+          { status: 404 }
+        );
+      }
+      const gistData = (await gistRes.json()) as {
+        description?: string;
+        owner?: { login?: string; html_url?: string };
+        files?: Record<string, { filename: string; content: string }>;
+      };
+
+      const files = gistData.files || {};
+      let foundContent = '';
+      let licenseContent = '';
+      for (const [fname, fileObj] of Object.entries(files)) {
+        if (/^license/i.test(fname)) licenseContent = fileObj.content;
+        if (!foundContent && (fname.toLowerCase() === 'skill.md' || fname.toLowerCase().endsWith('.md'))) {
+          foundContent = fileObj.content;
+        }
+      }
+
+      if (!foundContent) {
+        return NextResponse.json(
+          { valid: false, error: 'Nenhum arquivo markdown (.md ou SKILL.md) encontrado neste Gist.' },
+          { status: 404 }
+        );
+      }
+
+      const licResult = LicenseVerifier.verifyText(
+        licenseContent || foundContent,
+        `Gist ${target.gistId}`
+      );
+      if (!licResult.valid) {
+        return NextResponse.json(
+          { valid: false, error: licResult.error },
+          { status: 400 }
+        );
+      }
+
+      const { frontmatter } = parseYamlFrontmatter(foundContent);
+      const rawSlug =
+        (typeof frontmatter.name === 'string' && frontmatter.name.trim()) ||
+        gistData.description?.slice(0, 40) ||
+        `gist-${target.gistId.slice(0, 8)}`;
+      const agentName =
+        rawSlug
+          .toLowerCase()
+          .replace(/[^a-z0-9_-]/g, '-')
+          .replace(/^-|-$/g, '') || 'gist-skill';
+      const fileName = `${agentName}.md`;
+      const author = gistData.owner?.login ? `@${gistData.owner.login}` : 'GitHub Gist';
+      const authorUrl = gistData.owner?.html_url || `https://gist.github.com/${target.owner}`;
+
+      const enriched = await researchAndEnrichAgent({
+        name: agentName,
+        content: foundContent,
+        category: reqCategory,
+        sourceUrl: cleanUrl,
+        license: licResult.spdxId || 'MIT',
+        author,
+        authorUrl,
+      });
+
+      const parsed = parseAgentDetails(enriched.content, agentName, reqCategory);
+      const localized = localizeParsedAgent(agentName, parsed);
+      const category = reqCategory || localized.category;
+
+      const resolved = resolveDatabaseEnv();
+      let savedInNeon = false;
+      let dbRowId: number | undefined;
+      if (resolved) {
+        const { row } = await upsertAgentInDb({
+          name: agentName,
+          title: enriched.title,
+          content: enriched.content,
+          fileName,
+          category,
+          sourceUrl: cleanUrl,
+          license: licResult.spdxId || 'MIT',
+          author: enriched.author,
+          authorUrl: enriched.authorUrl,
+          summaryPt: enriched.whatItDoes,
+          whenToUsePt: enriched.whenToUse,
+        });
+        savedInNeon = true;
+        dbRowId = row.id;
+      }
+
+      return NextResponse.json({
+        valid: true,
+        savedInNeon,
+        name: agentName,
+        title: enriched.title,
+        fileName,
+        category,
+        content: enriched.content,
+        license: licResult.spdxId || 'MIT',
+        spdxId: licResult.spdxId || 'MIT',
+        sourceUrl: cleanUrl,
+        agent: {
+          id: dbRowId,
+          name: agentName,
+          fileName,
+          title: enriched.title,
+          category,
+          whatItDoes: enriched.whatItDoes,
+          whenToUse: enriched.whenToUse,
+          author: enriched.author,
+          authorUrl: enriched.authorUrl,
+          summaryPt: enriched.whatItDoes,
+          whenToUsePt: enriched.whenToUse,
+          needsTranslation: false,
+          tags: [...localized.tags, licResult.spdxId || 'MIT'],
+          chatCommand: `/${agentName}`,
+          content: enriched.content,
+          sourceUrl: cleanUrl,
+          license: licResult.spdxId || 'MIT',
+          database: savedInNeon ? 'Neon PostgreSQL' : 'Cache Local',
+        },
+      });
+    }
+
+    const { owner, repo, branch: explicitBranch, subpath: explicitSubpath, skillQuery } = target;
 
     // 1. Strict License Verification (0% legal risk: MIT or Apache-2.0)
-    const licenseResult = await LicenseVerifier.verifyRepo(
-      owner,
-      repo,
-      explicitBranch || 'main'
-    );
+    const [licenseResult, repoIntel] = await Promise.all([
+      LicenseVerifier.verifyRepo(owner, repo, explicitBranch || 'main'),
+      fetchGitHubRepoIntel(owner, repo),
+    ]);
+
     if (!licenseResult.valid) {
       return NextResponse.json(
         {
@@ -68,113 +254,151 @@ export async function POST(request: Request) {
       );
     }
 
-    // 2. Fetch markdown content from repo (supports direct .md links, subfolder trees, or root)
-    const candidates = [
-      'SKILL.md',
-      'agent.md',
-      'AGENTS.md',
-      'agents.md',
-      'prompt.md',
-      'PROMPT.md',
-      'README.md',
-    ];
+    const defaultBranch = explicitBranch || repoIntel?.defaultBranch || 'HEAD';
 
-    const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
-    const baseHeaders: Record<string, string> = {
-      'User-Agent': 'Antigravity-Hub/1.0',
-    };
-    if (token && token.trim().length > 0) {
-      baseHeaders['Authorization'] = `Bearer ${token.trim()}`;
+    // 2. Fetch markdown content (prefers explicit path -> SKILL.md -> skills/<repo>/SKILL.md -> CLAUDE.md -> README.md, skipping stubs!)
+    let foundContent = '';
+    let matchedPath = '';
+
+    if (target.isRaw && explicitSubpath) {
+      try {
+        const res = await fetch(cleanUrl, { headers, signal: AbortSignal.timeout(6000) });
+        if (res.ok) {
+          foundContent = await res.text();
+          matchedPath = explicitSubpath;
+        }
+      } catch {
+        // continue
+      }
     }
 
-    let foundContent = '';
-    const branches = Array.from(
-      new Set(explicitBranch ? [explicitBranch, 'HEAD', 'main', 'master'] : ['HEAD', 'main', 'master'])
-    ).filter(Boolean);
+    if (!foundContent) {
+      const docs = await fetchBestGitHubDocs(owner, repo, {
+        branch: defaultBranch,
+        subpath: explicitSubpath,
+        skillHint: skillQuery || repo,
+        agentName: skillQuery || repo,
+      });
 
-    for (const b of branches) {
-      if (explicitSubpath && explicitSubpath.toLowerCase().endsWith('.md')) {
-        const directUrls = [
-          `https://raw.githubusercontent.com/${owner}/${repo}/${b}/${explicitSubpath}`,
-          `https://github.com/${owner}/${repo}/raw/${b}/${explicitSubpath}`,
-        ];
-        for (const rawUrl of directUrls) {
+      if (docs.skillContent) {
+        foundContent = docs.skillContent;
+        matchedPath = docs.matchedPath || 'SKILL.md';
+      } else if (docs.claudeContent && !isStubContent(docs.claudeContent)) {
+        foundContent = docs.claudeContent;
+        matchedPath = 'CLAUDE.md';
+      } else if (docs.readmeContent && !isStubContent(docs.readmeContent)) {
+        foundContent = docs.readmeContent;
+        matchedPath = 'README.md';
+      }
+    }
+
+    // Check subdirectories under skills/ or .agents/skills/ when root didn't match
+    if (!foundContent && !explicitSubpath) {
+      for (const dirCandidate of ['skills', '.agents/skills', '.claude/skills']) {
+        const discovered = await discoverFirstSkillInDir(
+          owner,
+          repo,
+          dirCandidate,
+          repoIntel?.defaultBranch || 'main',
+          headers
+        );
+        if (discovered) {
+          foundContent = discovered.content;
+          matchedPath = discovered.path;
+          break;
+        }
+      }
+    }
+
+    // Fallback to agent.md / AGENTS.md / prompt.md if still empty
+    if (!foundContent) {
+      const fallbackCandidates = ['agent.md', 'prompt.md', 'PROMPT.md', 'AGENTS.md', 'agents.md'];
+      const targetCandidates = explicitSubpath
+        ? fallbackCandidates.map((c) => `${explicitSubpath}/${c}`)
+        : fallbackCandidates;
+
+      const results = await Promise.all(
+        targetCandidates.map(async (p) => {
           try {
-            const res = await fetch(rawUrl, {
-              headers: baseHeaders,
-              signal: AbortSignal.timeout(6000),
-            });
+            const rawUrl = `https://raw.githubusercontent.com/${owner}/${repo}/${defaultBranch}/${p}`;
+            const res = await fetch(rawUrl, { headers, signal: AbortSignal.timeout(4500) });
             if (res.ok) {
-              const text = await res.text();
-              if (text && text.trim().length > 20) {
-                foundContent = text;
-                break;
-              }
+              const txt = await res.text();
+              if (txt && txt.trim().length > 25) return { path: p, content: txt };
             }
           } catch {
-            // continue
+            // ignore
           }
-        }
-        if (foundContent) break;
-      }
+          return null;
+        })
+      );
 
-      for (const candidate of candidates) {
-        const targetPath = explicitSubpath
-          ? `${explicitSubpath}/${candidate}`
-          : candidate;
-        const candidateUrls = [
-          `https://raw.githubusercontent.com/${owner}/${repo}/${b}/${targetPath}`,
-          `https://github.com/${owner}/${repo}/raw/${b}/${targetPath}`,
-        ];
-
-        for (const rawUrl of candidateUrls) {
-          try {
-            const res = await fetch(rawUrl, {
-              headers: baseHeaders,
-              signal: AbortSignal.timeout(6000),
-            });
-            if (res.ok) {
-              const text = await res.text();
-              if (text && text.trim().length > 30) {
-                foundContent = text;
-                break;
-              }
-            }
-          } catch {
-            // continue
-          }
-        }
-        if (foundContent) break;
+      const nonStub = results.find((r) => r && !isStubContent(r.content));
+      const anyFound = nonStub || results.find(Boolean);
+      if (anyFound) {
+        foundContent = anyFound.content;
+        matchedPath = anyFound.path;
       }
-      if (foundContent) break;
     }
 
     if (!foundContent) {
       return NextResponse.json(
         {
-          error: `Nenhum arquivo markdown de agente (SKILL.md, agent.md, README.md) encontrado em ${owner}/${repo}`,
+          error: `Nenhum arquivo markdown de agente ou skill (SKILL.md, CLAUDE.md, README.md) encontrado em ${owner}/${repo}.`,
         },
         { status: 404 }
       );
     }
 
-    const baseSlug = explicitSubpath
-      ? path.basename(explicitSubpath, '.md')
-      : repo;
+    // Determine meaningful slug name (never literally "skill" or "readme"!)
+    const { frontmatter } = parseYamlFrontmatter(foundContent);
+    const fmName = typeof frontmatter.name === 'string' ? frontmatter.name.trim() : '';
+
+    let baseSlug = skillQuery || fmName || '';
+    if (!baseSlug && explicitSubpath) {
+      const fileBase = path.basename(explicitSubpath, '.md');
+      if (/^(?:skill|readme|agents|claude|agent|prompt|index)$/i.test(fileBase)) {
+        const parentDir = path.basename(path.dirname(explicitSubpath));
+        baseSlug = parentDir && parentDir !== '.' ? parentDir : repo;
+      } else {
+        baseSlug = fileBase;
+      }
+    }
+    if (!baseSlug && matchedPath) {
+      const matchedBase = path.basename(matchedPath, '.md');
+      if (/^(?:skill|readme|agents|claude|agent|prompt|index)$/i.test(matchedBase)) {
+        const parentDir = path.basename(path.dirname(matchedPath));
+        baseSlug = parentDir && parentDir !== '.' && parentDir !== 'skills' ? parentDir : repo;
+      } else {
+        baseSlug = matchedBase;
+      }
+    }
+    if (!baseSlug) baseSlug = repo;
+
     const agentName =
       baseSlug
         .toLowerCase()
         .replace(/[^a-z0-9_-]/g, '-')
         .replace(/^-|-$/g, '') || 'github-agent';
     const fileName = `${agentName}.md`;
-    const details = localizeParsedAgent(
-      agentName,
-      parseAgentDetails(foundContent, agentName, reqCategory)
-    );
-    const category = reqCategory || details.category;
     const canonicalLicense = licenseResult.spdxId || licenseResult.license || 'MIT';
 
-    // 3. Atomic Persistence into Neon PostgreSQL right inside /api/import-github!
+    // 3. Research & Enrich with creator + useful pt-BR summary & whenToUse
+    const enriched = await researchAndEnrichAgent({
+      name: agentName,
+      content: foundContent,
+      category: reqCategory,
+      sourceUrl: cleanUrl,
+      license: canonicalLicense,
+      author: repoIntel?.authorDisplay,
+      authorUrl: repoIntel?.authorUrl,
+    });
+
+    const parsed = parseAgentDetails(enriched.content, agentName, reqCategory);
+    const details = localizeParsedAgent(agentName, parsed);
+    const category = reqCategory || details.category;
+
+    // 4. Atomic Persistence into Neon PostgreSQL right inside /api/import-github!
     const resolved = resolveDatabaseEnv();
     let savedInNeon = false;
     let dbRowId: number | undefined;
@@ -183,12 +407,16 @@ export async function POST(request: Request) {
       try {
         const { row } = await upsertAgentInDb({
           name: agentName,
-          title: details.title,
-          content: foundContent,
+          title: enriched.title,
+          content: enriched.content,
           fileName,
           category,
-          sourceUrl: cleanUrl,
+          sourceUrl: enriched.sourceUrl || cleanUrl,
           license: canonicalLicense,
+          author: enriched.author,
+          authorUrl: enriched.authorUrl,
+          summaryPt: enriched.whatItDoes,
+          whenToUsePt: enriched.whenToUse,
         });
         savedInNeon = true;
         dbRowId = row.id;
@@ -207,7 +435,11 @@ export async function POST(request: Request) {
 
     try {
       const dir = getAgentsDir();
-      fs.writeFileSync(path.join(/*turbopackIgnore: true*/ dir, fileName), foundContent, 'utf-8');
+      fs.writeFileSync(
+        path.join(/*turbopackIgnore: true*/ dir, fileName),
+        enriched.content,
+        'utf-8'
+      );
     } catch {
       // ignore
     }
@@ -216,13 +448,13 @@ export async function POST(request: Request) {
       valid: true,
       savedInNeon,
       name: agentName,
-      title: details.title,
+      title: enriched.title,
       fileName,
       category,
-      content: foundContent,
+      content: enriched.content,
       license: canonicalLicense,
       spdxId: licenseResult.spdxId,
-      sourceUrl: cleanUrl,
+      sourceUrl: enriched.sourceUrl || cleanUrl,
       warning: !savedInNeon
         ? 'Licença aprovada, mas DATABASE_URL não está configurada na Vercel — salvo apenas localmente no navegador.'
         : undefined,
@@ -230,18 +462,23 @@ export async function POST(request: Request) {
         id: dbRowId,
         name: agentName,
         fileName,
-        title: details.title,
+        title: enriched.title,
         category,
-        whatItDoes: details.whatItDoes,
-        whenToUse: details.whenToUse,
+        whatItDoes: enriched.whatItDoes,
+        whenToUse: enriched.whenToUse,
+        author: enriched.author,
+        authorUrl: enriched.authorUrl,
+        summaryPt: enriched.whatItDoes,
+        whenToUsePt: enriched.whenToUse,
         originalTitle: details.originalTitle,
         originalWhatItDoes: details.originalWhatItDoes,
         originalWhenToUse: details.originalWhenToUse,
-        needsTranslation: details.needsTranslation,
+        needsTranslation: false,
+        needsEnrichment: false,
         tags: [...details.tags, canonicalLicense],
         chatCommand: `/${agentName}`,
-        content: foundContent,
-        sourceUrl: cleanUrl,
+        content: enriched.content,
+        sourceUrl: enriched.sourceUrl || cleanUrl,
         license: canonicalLicense,
         database: savedInNeon ? 'Neon PostgreSQL' : 'Cache Local',
       },
