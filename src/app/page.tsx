@@ -33,6 +33,7 @@ import {
   Loader2,
   Lightbulb,
   UserCheck,
+  Pencil,
 } from 'lucide-react';
 import { GlassCapsuleButton } from '@/components/ui/glass-capsule-button';
 import { SquircleKpiCard } from '@/components/ui/squircle-kpi-card';
@@ -135,6 +136,9 @@ export default function HomePage() {
 
   // Modals & Diagnostic States
   const [previewAgent, setPreviewAgent] = useState<AgentMd | null>(null);
+  const [editingAgentName, setEditingAgentName] = useState<string | null>(null);
+  const [editingTitle, setEditingTitle] = useState('');
+  const [isSavingTitle, setIsSavingTitle] = useState(false);
   const [showNeonModal, setShowNeonModal] = useState(false);
   const [showAntigravityGuide, setShowAntigravityGuide] = useState(false);
   const [showMcpModal, setShowMcpModal] = useState(false);
@@ -795,6 +799,65 @@ export default function HomePage() {
       }
     } catch {
       showToast('Erro de conexão ao salvar categoria.');
+    }
+  };
+
+  const handleStartEditTitle = (agent: AgentMd) => {
+    setEditingAgentName(agent.name);
+    setEditingTitle(agent.title || agent.name);
+  };
+
+  const handleCancelEditTitle = () => {
+    setEditingAgentName(null);
+    setEditingTitle('');
+  };
+
+  const handleSaveTitle = async (name: string) => {
+    const cleanTitle = editingTitle.trim();
+    if (!cleanTitle) {
+      showToast('O título não pode ficar vazio.');
+      return;
+    }
+
+    const prevAgents = [...agents];
+    setIsSavingTitle(true);
+
+    // Atualização otimista imediata na UI
+    const updated = agents.map((a) =>
+      a.name === name ? { ...a, title: cleanTitle } : a
+    );
+    setAgents(updated);
+    saveToStorage(updated);
+
+    if (previewAgent && previewAgent.name === name) {
+      setPreviewAgent({ ...previewAgent, title: cleanTitle });
+    }
+
+    try {
+      const res = await fetch('/api/agents', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, title: cleanTitle }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(data.error || 'Falha ao salvar título no servidor.');
+        setAgents(prevAgents);
+        saveToStorage(prevAgents);
+      } else {
+        showToast(`Título atualizado para '${cleanTitle}'.`);
+        setEditingAgentName(null);
+        setEditingTitle('');
+        if (dbConnected) {
+          checkNeonStatus(false);
+        }
+      }
+    } catch {
+      showToast('Erro de conexão ao salvar título.');
+      setAgents(prevAgents);
+      saveToStorage(prevAgents);
+    } finally {
+      setIsSavingTitle(false);
     }
   };
 
@@ -1815,18 +1878,78 @@ export default function HomePage() {
 
                         <div className="min-w-0 flex-1 space-y-1">
                           <div className="flex items-start justify-between gap-2">
-                            <h3 className="font-heading font-extrabold text-[15px] text-slate-900 dark:text-white leading-snug line-clamp-2">
-                              {agent.title}
-                            </h3>
-                            <button
-                              type="button"
-                              onClick={() => handleDelete(agent.name)}
-                              className="text-slate-400 hover:text-red-500 opacity-60 group-hover:opacity-100 transition-all p-1 -mt-1 -mr-1 cursor-pointer shrink-0 min-h-[32px] min-w-[32px] flex items-center justify-center rounded-lg hover:bg-red-500/10"
-                              title="Remover agente"
-                              aria-label={`Remover ${agent.name}`}
-                            >
-                              <Trash2 className="w-4 h-4" strokeWidth={2} />
-                            </button>
+                            {editingAgentName === agent.name ? (
+                              <div className="flex items-center gap-1.5 flex-1 min-w-0">
+                                <input
+                                  type="text"
+                                  value={editingTitle}
+                                  onChange={(e) => setEditingTitle(e.target.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                      e.preventDefault();
+                                      handleSaveTitle(agent.name);
+                                    } else if (e.key === 'Escape') {
+                                      handleCancelEditTitle();
+                                    }
+                                  }}
+                                  autoFocus
+                                  disabled={isSavingTitle}
+                                  placeholder="Título do card"
+                                  className="w-full min-w-0 px-2.5 py-1 rounded-lg text-[13px] font-heading font-bold bg-white dark:bg-slate-900 border border-cyan-500/60 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-cyan-500/40"
+                                  aria-label={`Editar título de ${agent.name}`}
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => handleSaveTitle(agent.name)}
+                                  disabled={isSavingTitle}
+                                  className="text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10 p-1 rounded-lg cursor-pointer shrink-0 min-h-[30px] min-w-[30px] flex items-center justify-center transition-colors disabled:opacity-50"
+                                  title="Salvar título"
+                                  aria-label={`Salvar título de ${agent.name}`}
+                                >
+                                  {isSavingTitle ? (
+                                    <Loader2 className="w-4 h-4 animate-spin" strokeWidth={2} />
+                                  ) : (
+                                    <Check className="w-4 h-4" strokeWidth={2.5} />
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={handleCancelEditTitle}
+                                  disabled={isSavingTitle}
+                                  className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-500/10 p-1 rounded-lg cursor-pointer shrink-0 min-h-[30px] min-w-[30px] flex items-center justify-center transition-colors disabled:opacity-50"
+                                  title="Cancelar edição"
+                                  aria-label="Cancelar edição"
+                                >
+                                  <X className="w-4 h-4" strokeWidth={2} />
+                                </button>
+                              </div>
+                            ) : (
+                              <>
+                                <h3 className="font-heading font-extrabold text-[15px] text-slate-900 dark:text-white leading-snug line-clamp-2">
+                                  {agent.title}
+                                </h3>
+                                <div className="flex items-center gap-0.5 shrink-0 -mt-1 -mr-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleStartEditTitle(agent)}
+                                    className="text-slate-400 hover:text-cyan-500 opacity-60 group-hover:opacity-100 transition-all p-1 cursor-pointer min-h-[32px] min-w-[32px] flex items-center justify-center rounded-lg hover:bg-cyan-500/10"
+                                    title="Editar título"
+                                    aria-label={`Editar título de ${agent.name}`}
+                                  >
+                                    <Pencil className="w-3.5 h-3.5" strokeWidth={2} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDelete(agent.name)}
+                                    className="text-slate-400 hover:text-red-500 opacity-60 group-hover:opacity-100 transition-all p-1 cursor-pointer min-h-[32px] min-w-[32px] flex items-center justify-center rounded-lg hover:bg-red-500/10"
+                                    title="Remover agente"
+                                    aria-label={`Remover ${agent.name}`}
+                                  >
+                                    <Trash2 className="w-4 h-4" strokeWidth={2} />
+                                  </button>
+                                </div>
+                              </>
+                            )}
                           </div>
 
                           <div className="flex flex-wrap items-center gap-1.5">

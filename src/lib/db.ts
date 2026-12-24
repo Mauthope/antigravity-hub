@@ -733,6 +733,42 @@ export async function updateAgentCategoryInDb(
 }
 
 /**
+ * Atualiza o título de um agente no banco de dados Neon PostgreSQL.
+ */
+export async function updateAgentTitleInDb(
+  name: string,
+  title: string
+): Promise<{ row: DbAgent; dbMeta: ResolvedDbEnv }> {
+  const resolved = await initDb();
+  if (!resolved) {
+    throw new Error('Nenhuma variável de conexão com o Neon encontrada no ambiente.');
+  }
+
+  const cleanName = name
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, '-')
+    .replace(/^-|-$/g, '');
+  const cleanTitle = title.trim();
+
+  const sql = neon(resolved.connectionString);
+  const rows = await sql`
+    UPDATE agents
+    SET title = ${cleanTitle}, updated_at = CURRENT_TIMESTAMP
+    WHERE name = ${cleanName}
+    RETURNING id, name, title, content, file_name, category, source_url, license, author, author_url, summary_pt, when_to_use_pt, created_at, updated_at;
+  `;
+
+  if (!rows || rows.length === 0) {
+    throw new Error(`Agente '${cleanName}' não encontrado no banco de dados Neon.`);
+  }
+
+  return {
+    row: rows[0] as DbAgent,
+    dbMeta: resolved,
+  };
+}
+
+/**
  * Atualiza o arquivo markdown local em `agents/` caso exista no ambiente Node.
  */
 export function updateLocalAgentFileCategory(name: string, newCategory: string): boolean {

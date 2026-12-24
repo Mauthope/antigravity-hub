@@ -11,6 +11,7 @@ import {
   upsertAgentInDb,
   loadBundledAgentsFromRepo,
   updateAgentCategoryInDb,
+  updateAgentTitleInDb,
   updateLocalAgentFileCategory,
   updateMarkdownFrontmatterCategory,
 } from '@/lib/db';
@@ -613,6 +614,65 @@ export async function PATCH(request: Request) {
     const resolved = resolveDatabaseEnv();
 
     const rawCategory = body.category;
+    const rawTitle = typeof body.title === 'string' ? body.title.trim() : undefined;
+
+    // Atualização de título individual: { name: string, title: string }
+    if (rawTitle !== undefined && !Array.isArray(body.names) && !rawCategory) {
+      const { name } = body;
+      if (!name) {
+        return NextResponse.json(
+          { error: 'Nome do agente é obrigatório.' },
+          { status: 400 }
+        );
+      }
+      if (!rawTitle) {
+        return NextResponse.json(
+          { error: 'O novo título não pode ficar vazio.' },
+          { status: 400 }
+        );
+      }
+
+      const cleanName = String(name)
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]/g, '-')
+        .replace(/^-|-$/g, '');
+
+      let updatedAgent: any = null;
+      let updatedInDb = false;
+
+      if (resolved) {
+        try {
+          const { row } = await updateAgentTitleInDb(cleanName, rawTitle);
+          updatedInDb = true;
+          updatedAgent = buildAgentResponse({
+            id: row.id,
+            name: row.name,
+            fileName: row.file_name,
+            rawTitle: row.title,
+            content: row.content,
+            category: row.category,
+            sourceUrl: row.source_url,
+            license: row.license,
+            author: row.author,
+            authorUrl: row.author_url,
+            summaryPt: row.summary_pt,
+            whenToUsePt: row.when_to_use_pt,
+            database: 'Neon PostgreSQL',
+          });
+        } catch (dbErr) {
+          console.error('[PATCH /api/agents] Erro ao atualizar título no Neon DB:', dbErr);
+        }
+      }
+
+      return NextResponse.json({
+        success: true,
+        name: cleanName,
+        title: rawTitle,
+        updatedInDb,
+        agent: updatedAgent,
+      });
+    }
+
     if (!rawCategory) {
       return NextResponse.json(
         { error: 'A nova categoria é obrigatória.' },
