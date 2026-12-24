@@ -970,98 +970,98 @@ export default function HomePage() {
           id: 'design',
           label: 'Design & UI/UX',
           accent: 'cyan' as const,
-          badgeClass: 'bg-cyan-500/15 text-cyan-800 dark:text-cyan-200 border-cyan-500/35',
+          badgeClass: 'bg-cyan-500/25 text-cyan-900 dark:text-cyan-100 border-cyan-500/55',
           cardClass:
-            'bg-gradient-to-br from-cyan-50/95 via-white to-sky-50/80 dark:from-cyan-950/50 dark:via-slate-900/90 dark:to-slate-950/95 border-cyan-300/75 dark:border-cyan-500/35 hover:border-cyan-500 dark:hover:border-cyan-400/80 hover:shadow-[0_20px_40px_-14px_rgba(6,182,212,0.38)]',
-          topBarClass: 'bg-gradient-to-r from-cyan-400 via-sky-400 to-cyan-500',
-          iconWrapClass: 'bg-cyan-500/15 dark:bg-cyan-500/20 border-cyan-400/45 dark:border-cyan-400/35',
-          accentTextClass: 'text-cyan-700 dark:text-cyan-300',
-          icon: <Palette className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400 shrink-0" strokeWidth={2} />,
-          largeIcon: <Palette className="w-5 h-5 text-cyan-600 dark:text-cyan-400" strokeWidth={2} />,
+            'bg-gradient-to-br from-cyan-100 via-cyan-50/95 to-sky-100/90 dark:from-cyan-900/65 dark:via-cyan-950/75 dark:to-slate-950/95 border-cyan-400/80 dark:border-cyan-400/60 shadow-[0_14px_32px_-14px_rgba(6,182,212,0.35)] hover:border-cyan-500 dark:hover:border-cyan-300 hover:shadow-[0_22px_44px_-12px_rgba(6,182,212,0.5)]',
+          topBarClass: 'bg-gradient-to-r from-cyan-400 via-sky-500 to-cyan-500',
+          iconWrapClass: 'bg-cyan-500/25 dark:bg-cyan-500/30 border-cyan-500/60 dark:border-cyan-400/60',
+          accentTextClass: 'text-cyan-800 dark:text-cyan-300',
+          icon: <Palette className="w-3.5 h-3.5 text-cyan-700 dark:text-cyan-300 shrink-0" strokeWidth={2} />,
+          largeIcon: <Palette className="w-5 h-5 text-cyan-700 dark:text-cyan-300" strokeWidth={2} />,
         };
       case 'development':
         return {
           id: 'development',
           label: 'Desenvolvimento',
           accent: 'emerald' as const,
-          badgeClass: 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-200 border-emerald-500/35',
+          badgeClass: 'bg-emerald-500/25 text-emerald-900 dark:text-emerald-100 border-emerald-500/55',
           cardClass:
-            'bg-gradient-to-br from-emerald-50/95 via-white to-teal-50/80 dark:from-emerald-950/50 dark:via-slate-900/90 dark:to-slate-950/95 border-emerald-300/75 dark:border-emerald-500/35 hover:border-emerald-500 dark:hover:border-emerald-400/80 hover:shadow-[0_20px_40px_-14px_rgba(16,185,129,0.38)]',
-          topBarClass: 'bg-gradient-to-r from-emerald-400 via-teal-400 to-emerald-500',
-          iconWrapClass: 'bg-emerald-500/15 dark:bg-emerald-500/20 border-emerald-400/45 dark:border-emerald-400/35',
-          accentTextClass: 'text-emerald-700 dark:text-emerald-300',
-          icon: <Code2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" strokeWidth={2} />,
-          largeIcon: <Code2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400" strokeWidth={2} />,
+            'bg-gradient-to-br from-emerald-100 via-emerald-50/95 to-teal-100/90 dark:from-emerald-900/65 dark:via-emerald-950/75 dark:to-slate-950/95 border-emerald-400/80 dark:border-emerald-400/60 shadow-[0_14px_32px_-14px_rgba(16,185,129,0.35)] hover:border-emerald-500 dark:hover:border-emerald-300 hover:shadow-[0_22px_44px_-12px_rgba(16,185,129,0.5)]',
+          topBarClass: 'bg-gradient-to-r from-emerald-400 via-teal-500 to-emerald-500',
+          iconWrapClass: 'bg-emerald-500/25 dark:bg-emerald-500/30 border-emerald-500/60 dark:border-emerald-400/60',
+          accentTextClass: 'text-emerald-800 dark:text-emerald-300',
+          icon: <Code2 className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-300 shrink-0" strokeWidth={2} />,
+          largeIcon: <Code2 className="w-5 h-5 text-emerald-700 dark:text-emerald-300" strokeWidth={2} />,
         };
       case 'architecture':
         return {
           id: 'architecture',
           label: 'Arquitetura & Cloud',
           accent: 'violet' as const,
-          badgeClass: 'bg-violet-500/15 text-violet-800 dark:text-violet-200 border-violet-500/35',
+          badgeClass: 'bg-violet-500/25 text-violet-900 dark:text-violet-100 border-violet-500/55',
           cardClass:
-            'bg-gradient-to-br from-violet-50/95 via-white to-purple-50/80 dark:from-violet-950/50 dark:via-slate-900/90 dark:to-slate-950/95 border-violet-300/75 dark:border-violet-500/35 hover:border-violet-500 dark:hover:border-violet-400/80 hover:shadow-[0_20px_40px_-14px_rgba(139,92,246,0.38)]',
-          topBarClass: 'bg-gradient-to-r from-violet-400 via-purple-400 to-violet-500',
-          iconWrapClass: 'bg-violet-500/15 dark:bg-violet-500/20 border-violet-400/45 dark:border-violet-400/35',
-          accentTextClass: 'text-violet-700 dark:text-violet-300',
-          icon: <Cloud className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400 shrink-0" strokeWidth={2} />,
-          largeIcon: <Cloud className="w-5 h-5 text-violet-600 dark:text-violet-400" strokeWidth={2} />,
+            'bg-gradient-to-br from-violet-100 via-violet-50/95 to-purple-100/90 dark:from-violet-900/65 dark:via-violet-950/75 dark:to-slate-950/95 border-violet-400/80 dark:border-violet-400/60 shadow-[0_14px_32px_-14px_rgba(139,92,246,0.35)] hover:border-violet-500 dark:hover:border-violet-300 hover:shadow-[0_22px_44px_-12px_rgba(139,92,246,0.5)]',
+          topBarClass: 'bg-gradient-to-r from-violet-500 via-purple-500 to-violet-600',
+          iconWrapClass: 'bg-violet-500/25 dark:bg-violet-500/30 border-violet-500/60 dark:border-violet-400/60',
+          accentTextClass: 'text-violet-800 dark:text-violet-300',
+          icon: <Cloud className="w-3.5 h-3.5 text-violet-700 dark:text-violet-300 shrink-0" strokeWidth={2} />,
+          largeIcon: <Cloud className="w-5 h-5 text-violet-700 dark:text-violet-300" strokeWidth={2} />,
         };
       case 'security':
         return {
           id: 'security',
           label: 'Segurança & Review',
           accent: 'rose' as const,
-          badgeClass: 'bg-rose-500/15 text-rose-800 dark:text-rose-200 border-rose-500/35',
+          badgeClass: 'bg-rose-500/25 text-rose-900 dark:text-rose-100 border-rose-500/55',
           cardClass:
-            'bg-gradient-to-br from-rose-50/95 via-white to-pink-50/80 dark:from-rose-950/50 dark:via-slate-900/90 dark:to-slate-950/95 border-rose-300/75 dark:border-rose-500/35 hover:border-rose-500 dark:hover:border-rose-400/80 hover:shadow-[0_20px_40px_-14px_rgba(244,63,94,0.38)]',
-          topBarClass: 'bg-gradient-to-r from-rose-400 via-pink-400 to-red-500',
-          iconWrapClass: 'bg-rose-500/15 dark:bg-rose-500/20 border-rose-400/45 dark:border-rose-400/35',
-          accentTextClass: 'text-rose-700 dark:text-rose-300',
-          icon: <ShieldCheck className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400 shrink-0" strokeWidth={2} />,
-          largeIcon: <ShieldCheck className="w-5 h-5 text-rose-600 dark:text-rose-400" strokeWidth={2} />,
+            'bg-gradient-to-br from-rose-100 via-rose-50/95 to-pink-100/90 dark:from-rose-900/65 dark:via-rose-950/75 dark:to-slate-950/95 border-rose-400/80 dark:border-rose-400/60 shadow-[0_14px_32px_-14px_rgba(244,63,94,0.35)] hover:border-rose-500 dark:hover:border-rose-300 hover:shadow-[0_22px_44px_-12px_rgba(244,63,94,0.5)]',
+          topBarClass: 'bg-gradient-to-r from-rose-500 via-pink-500 to-red-500',
+          iconWrapClass: 'bg-rose-500/25 dark:bg-rose-500/30 border-rose-500/60 dark:border-rose-400/60',
+          accentTextClass: 'text-rose-800 dark:text-rose-300',
+          icon: <ShieldCheck className="w-3.5 h-3.5 text-rose-700 dark:text-rose-300 shrink-0" strokeWidth={2} />,
+          largeIcon: <ShieldCheck className="w-5 h-5 text-rose-700 dark:text-rose-300" strokeWidth={2} />,
         };
       case 'data':
         return {
           id: 'data',
           label: 'Dados & IA / ML',
           accent: 'amber' as const,
-          badgeClass: 'bg-amber-500/15 text-amber-800 dark:text-amber-200 border-amber-500/35',
+          badgeClass: 'bg-amber-500/25 text-amber-950 dark:text-amber-100 border-amber-500/55',
           cardClass:
-            'bg-gradient-to-br from-amber-50/95 via-white to-orange-50/80 dark:from-amber-950/45 dark:via-slate-900/90 dark:to-slate-950/95 border-amber-300/75 dark:border-amber-500/35 hover:border-amber-500 dark:hover:border-amber-400/80 hover:shadow-[0_20px_40px_-14px_rgba(245,158,11,0.38)]',
-          topBarClass: 'bg-gradient-to-r from-amber-400 via-orange-400 to-yellow-500',
-          iconWrapClass: 'bg-amber-500/15 dark:bg-amber-500/20 border-amber-400/45 dark:border-amber-400/35',
-          accentTextClass: 'text-amber-700 dark:text-amber-300',
-          icon: <Sparkles className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" strokeWidth={2} />,
-          largeIcon: <Sparkles className="w-5 h-5 text-amber-600 dark:text-amber-400" strokeWidth={2} />,
+            'bg-gradient-to-br from-amber-100 via-amber-50/95 to-orange-100/90 dark:from-amber-900/60 dark:via-amber-950/70 dark:to-slate-950/95 border-amber-400/85 dark:border-amber-400/60 shadow-[0_14px_32px_-14px_rgba(245,158,11,0.35)] hover:border-amber-500 dark:hover:border-amber-300 hover:shadow-[0_22px_44px_-12px_rgba(245,158,11,0.5)]',
+          topBarClass: 'bg-gradient-to-r from-amber-400 via-orange-500 to-yellow-500',
+          iconWrapClass: 'bg-amber-500/25 dark:bg-amber-500/30 border-amber-500/60 dark:border-amber-400/60',
+          accentTextClass: 'text-amber-800 dark:text-amber-300',
+          icon: <Sparkles className="w-3.5 h-3.5 text-amber-700 dark:text-amber-300 shrink-0" strokeWidth={2} />,
+          largeIcon: <Sparkles className="w-5 h-5 text-amber-700 dark:text-amber-300" strokeWidth={2} />,
         };
       case 'orchestration':
         return {
           id: 'orchestration',
           label: 'Orquestração & MCP',
           accent: 'indigo' as const,
-          badgeClass: 'bg-indigo-500/15 text-indigo-800 dark:text-indigo-200 border-indigo-500/35',
+          badgeClass: 'bg-indigo-500/25 text-indigo-900 dark:text-indigo-100 border-indigo-500/55',
           cardClass:
-            'bg-gradient-to-br from-indigo-50/95 via-white to-blue-50/80 dark:from-indigo-950/55 dark:via-slate-900/90 dark:to-slate-950/95 border-indigo-300/75 dark:border-indigo-500/35 hover:border-indigo-500 dark:hover:border-indigo-400/80 hover:shadow-[0_20px_40px_-14px_rgba(99,102,241,0.4)]',
-          topBarClass: 'bg-gradient-to-r from-indigo-400 via-blue-400 to-indigo-500',
-          iconWrapClass: 'bg-indigo-500/15 dark:bg-indigo-500/20 border-indigo-400/45 dark:border-indigo-400/35',
-          accentTextClass: 'text-indigo-700 dark:text-indigo-300',
-          icon: <Layers className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" strokeWidth={2} />,
-          largeIcon: <Layers className="w-5 h-5 text-indigo-600 dark:text-indigo-400" strokeWidth={2} />,
+            'bg-gradient-to-br from-indigo-100 via-indigo-50/95 to-blue-100/90 dark:from-indigo-900/70 dark:via-indigo-950/80 dark:to-slate-950/95 border-indigo-400/80 dark:border-indigo-400/60 shadow-[0_14px_32px_-14px_rgba(99,102,241,0.38)] hover:border-indigo-500 dark:hover:border-indigo-300 hover:shadow-[0_22px_44px_-12px_rgba(99,102,241,0.52)]',
+          topBarClass: 'bg-gradient-to-r from-indigo-500 via-blue-500 to-indigo-600',
+          iconWrapClass: 'bg-indigo-500/25 dark:bg-indigo-500/30 border-indigo-500/60 dark:border-indigo-400/60',
+          accentTextClass: 'text-indigo-800 dark:text-indigo-300',
+          icon: <Layers className="w-3.5 h-3.5 text-indigo-700 dark:text-indigo-300 shrink-0" strokeWidth={2} />,
+          largeIcon: <Layers className="w-5 h-5 text-indigo-700 dark:text-indigo-300" strokeWidth={2} />,
         };
       default:
         return {
           id: 'general',
           label: 'Geral',
           accent: 'slate' as const,
-          badgeClass: 'bg-slate-500/15 text-slate-700 dark:text-slate-200 border-slate-400/35',
+          badgeClass: 'bg-slate-500/20 text-slate-800 dark:text-slate-100 border-slate-500/45',
           cardClass:
-            'bg-gradient-to-br from-slate-100/95 via-white to-slate-100/70 dark:from-slate-800/60 dark:via-slate-900/90 dark:to-slate-950/95 border-slate-300/80 dark:border-slate-700/80 hover:border-slate-400 dark:hover:border-slate-500 hover:shadow-[0_20px_40px_-14px_rgba(100,116,139,0.28)]',
-          topBarClass: 'bg-gradient-to-r from-slate-400 via-slate-500 to-slate-400',
-          iconWrapClass: 'bg-slate-500/15 dark:bg-slate-700/45 border-slate-400/45 dark:border-slate-600/50',
-          accentTextClass: 'text-slate-600 dark:text-slate-300',
-          icon: <Bot className="w-3.5 h-3.5 text-slate-600 dark:text-slate-300 shrink-0" strokeWidth={2} />,
-          largeIcon: <Bot className="w-5 h-5 text-slate-600 dark:text-slate-300" strokeWidth={2} />,
+            'bg-gradient-to-br from-slate-200/90 via-slate-100/90 to-slate-200/80 dark:from-slate-800/80 dark:via-slate-900/90 dark:to-slate-950/95 border-slate-400/75 dark:border-slate-600/80 shadow-[0_14px_32px_-14px_rgba(100,116,139,0.28)] hover:border-slate-500 dark:hover:border-slate-400 hover:shadow-[0_22px_44px_-12px_rgba(100,116,139,0.38)]',
+          topBarClass: 'bg-gradient-to-r from-slate-400 via-slate-500 to-slate-600',
+          iconWrapClass: 'bg-slate-500/20 dark:bg-slate-700/60 border-slate-400/60 dark:border-slate-500/60',
+          accentTextClass: 'text-slate-700 dark:text-slate-300',
+          icon: <Bot className="w-3.5 h-3.5 text-slate-700 dark:text-slate-300 shrink-0" strokeWidth={2} />,
+          largeIcon: <Bot className="w-5 h-5 text-slate-700 dark:text-slate-300" strokeWidth={2} />,
         };
     }
   };
@@ -1947,11 +1947,11 @@ export default function HomePage() {
                 return (
                   <article
                     key={agent.name}
-                    className={`p-5 pt-6 rounded-3xl border backdrop-blur-xl shadow-[0_12px_30px_-14px_rgba(15,23,42,0.14)] dark:shadow-[0_20px_45px_-15px_rgba(0,0,0,0.65)] transition-all duration-300 flex flex-col justify-between gap-4 group relative overflow-hidden ${catMeta.cardClass}`}
+                    className={`p-5 pt-6 rounded-3xl border-2 backdrop-blur-xl transition-all duration-300 flex flex-col justify-between gap-4 group relative overflow-hidden ${catMeta.cardClass}`}
                   >
                     <div
                       aria-hidden="true"
-                      className={`absolute inset-x-0 top-0 h-1.5 ${catMeta.topBarClass}`}
+                      className={`absolute inset-x-0 top-0 h-2 ${catMeta.topBarClass}`}
                     />
                     <div className="space-y-3.5">
                       {/* Topo limpo: Ícone + Título em pt-BR + /comando + Categoria + Remover */}
