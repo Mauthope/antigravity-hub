@@ -970,63 +970,98 @@ export default function HomePage() {
           id: 'design',
           label: 'Design & UI/UX',
           accent: 'cyan' as const,
-          badgeClass: 'bg-cyan-500/10 text-cyan-700 dark:text-cyan-300 border-cyan-500/25',
-          icon: <Palette className="w-3.5 h-3.5 text-cyan-500 shrink-0" strokeWidth={2} />,
-          largeIcon: <Palette className="w-5 h-5 text-cyan-500" strokeWidth={2} />,
+          badgeClass: 'bg-cyan-500/15 text-cyan-800 dark:text-cyan-200 border-cyan-500/35',
+          cardClass:
+            'bg-gradient-to-br from-cyan-50/95 via-white to-sky-50/80 dark:from-cyan-950/50 dark:via-slate-900/90 dark:to-slate-950/95 border-cyan-300/75 dark:border-cyan-500/35 hover:border-cyan-500 dark:hover:border-cyan-400/80 hover:shadow-[0_20px_40px_-14px_rgba(6,182,212,0.38)]',
+          topBarClass: 'bg-gradient-to-r from-cyan-400 via-sky-400 to-cyan-500',
+          iconWrapClass: 'bg-cyan-500/15 dark:bg-cyan-500/20 border-cyan-400/45 dark:border-cyan-400/35',
+          accentTextClass: 'text-cyan-700 dark:text-cyan-300',
+          icon: <Palette className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400 shrink-0" strokeWidth={2} />,
+          largeIcon: <Palette className="w-5 h-5 text-cyan-600 dark:text-cyan-400" strokeWidth={2} />,
         };
       case 'development':
         return {
           id: 'development',
           label: 'Desenvolvimento',
           accent: 'emerald' as const,
-          badgeClass: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/25',
-          icon: <Code2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" strokeWidth={2} />,
-          largeIcon: <Code2 className="w-5 h-5 text-emerald-500" strokeWidth={2} />,
+          badgeClass: 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-200 border-emerald-500/35',
+          cardClass:
+            'bg-gradient-to-br from-emerald-50/95 via-white to-teal-50/80 dark:from-emerald-950/50 dark:via-slate-900/90 dark:to-slate-950/95 border-emerald-300/75 dark:border-emerald-500/35 hover:border-emerald-500 dark:hover:border-emerald-400/80 hover:shadow-[0_20px_40px_-14px_rgba(16,185,129,0.38)]',
+          topBarClass: 'bg-gradient-to-r from-emerald-400 via-teal-400 to-emerald-500',
+          iconWrapClass: 'bg-emerald-500/15 dark:bg-emerald-500/20 border-emerald-400/45 dark:border-emerald-400/35',
+          accentTextClass: 'text-emerald-700 dark:text-emerald-300',
+          icon: <Code2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" strokeWidth={2} />,
+          largeIcon: <Code2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400" strokeWidth={2} />,
         };
       case 'architecture':
         return {
           id: 'architecture',
           label: 'Arquitetura & Cloud',
           accent: 'violet' as const,
-          badgeClass: 'bg-violet-500/10 text-violet-700 dark:text-violet-300 border-violet-500/25',
-          icon: <Cloud className="w-3.5 h-3.5 text-violet-500 shrink-0" strokeWidth={2} />,
-          largeIcon: <Cloud className="w-5 h-5 text-violet-500" strokeWidth={2} />,
+          badgeClass: 'bg-violet-500/15 text-violet-800 dark:text-violet-200 border-violet-500/35',
+          cardClass:
+            'bg-gradient-to-br from-violet-50/95 via-white to-purple-50/80 dark:from-violet-950/50 dark:via-slate-900/90 dark:to-slate-950/95 border-violet-300/75 dark:border-violet-500/35 hover:border-violet-500 dark:hover:border-violet-400/80 hover:shadow-[0_20px_40px_-14px_rgba(139,92,246,0.38)]',
+          topBarClass: 'bg-gradient-to-r from-violet-400 via-purple-400 to-violet-500',
+          iconWrapClass: 'bg-violet-500/15 dark:bg-violet-500/20 border-violet-400/45 dark:border-violet-400/35',
+          accentTextClass: 'text-violet-700 dark:text-violet-300',
+          icon: <Cloud className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400 shrink-0" strokeWidth={2} />,
+          largeIcon: <Cloud className="w-5 h-5 text-violet-600 dark:text-violet-400" strokeWidth={2} />,
         };
       case 'security':
         return {
           id: 'security',
           label: 'Segurança & Review',
           accent: 'rose' as const,
-          badgeClass: 'bg-rose-500/10 text-rose-700 dark:text-rose-300 border-rose-500/25',
-          icon: <ShieldCheck className="w-3.5 h-3.5 text-rose-500 shrink-0" strokeWidth={2} />,
-          largeIcon: <ShieldCheck className="w-5 h-5 text-rose-500" strokeWidth={2} />,
+          badgeClass: 'bg-rose-500/15 text-rose-800 dark:text-rose-200 border-rose-500/35',
+          cardClass:
+            'bg-gradient-to-br from-rose-50/95 via-white to-pink-50/80 dark:from-rose-950/50 dark:via-slate-900/90 dark:to-slate-950/95 border-rose-300/75 dark:border-rose-500/35 hover:border-rose-500 dark:hover:border-rose-400/80 hover:shadow-[0_20px_40px_-14px_rgba(244,63,94,0.38)]',
+          topBarClass: 'bg-gradient-to-r from-rose-400 via-pink-400 to-red-500',
+          iconWrapClass: 'bg-rose-500/15 dark:bg-rose-500/20 border-rose-400/45 dark:border-rose-400/35',
+          accentTextClass: 'text-rose-700 dark:text-rose-300',
+          icon: <ShieldCheck className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400 shrink-0" strokeWidth={2} />,
+          largeIcon: <ShieldCheck className="w-5 h-5 text-rose-600 dark:text-rose-400" strokeWidth={2} />,
         };
       case 'data':
         return {
           id: 'data',
           label: 'Dados & IA / ML',
           accent: 'amber' as const,
-          badgeClass: 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/25',
-          icon: <Sparkles className="w-3.5 h-3.5 text-amber-500 shrink-0" strokeWidth={2} />,
-          largeIcon: <Sparkles className="w-5 h-5 text-amber-500" strokeWidth={2} />,
+          badgeClass: 'bg-amber-500/15 text-amber-800 dark:text-amber-200 border-amber-500/35',
+          cardClass:
+            'bg-gradient-to-br from-amber-50/95 via-white to-orange-50/80 dark:from-amber-950/45 dark:via-slate-900/90 dark:to-slate-950/95 border-amber-300/75 dark:border-amber-500/35 hover:border-amber-500 dark:hover:border-amber-400/80 hover:shadow-[0_20px_40px_-14px_rgba(245,158,11,0.38)]',
+          topBarClass: 'bg-gradient-to-r from-amber-400 via-orange-400 to-yellow-500',
+          iconWrapClass: 'bg-amber-500/15 dark:bg-amber-500/20 border-amber-400/45 dark:border-amber-400/35',
+          accentTextClass: 'text-amber-700 dark:text-amber-300',
+          icon: <Sparkles className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" strokeWidth={2} />,
+          largeIcon: <Sparkles className="w-5 h-5 text-amber-600 dark:text-amber-400" strokeWidth={2} />,
         };
       case 'orchestration':
         return {
           id: 'orchestration',
           label: 'Orquestração & MCP',
-          accent: 'cyan' as const,
-          badgeClass: 'bg-sky-500/10 text-sky-700 dark:text-sky-300 border-sky-500/25',
-          icon: <Layers className="w-3.5 h-3.5 text-sky-500 shrink-0" strokeWidth={2} />,
-          largeIcon: <Layers className="w-5 h-5 text-sky-500" strokeWidth={2} />,
+          accent: 'indigo' as const,
+          badgeClass: 'bg-indigo-500/15 text-indigo-800 dark:text-indigo-200 border-indigo-500/35',
+          cardClass:
+            'bg-gradient-to-br from-indigo-50/95 via-white to-blue-50/80 dark:from-indigo-950/55 dark:via-slate-900/90 dark:to-slate-950/95 border-indigo-300/75 dark:border-indigo-500/35 hover:border-indigo-500 dark:hover:border-indigo-400/80 hover:shadow-[0_20px_40px_-14px_rgba(99,102,241,0.4)]',
+          topBarClass: 'bg-gradient-to-r from-indigo-400 via-blue-400 to-indigo-500',
+          iconWrapClass: 'bg-indigo-500/15 dark:bg-indigo-500/20 border-indigo-400/45 dark:border-indigo-400/35',
+          accentTextClass: 'text-indigo-700 dark:text-indigo-300',
+          icon: <Layers className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" strokeWidth={2} />,
+          largeIcon: <Layers className="w-5 h-5 text-indigo-600 dark:text-indigo-400" strokeWidth={2} />,
         };
       default:
         return {
           id: 'general',
           label: 'Geral',
           accent: 'slate' as const,
-          badgeClass: 'bg-slate-500/10 text-slate-700 dark:text-slate-300 border-slate-500/25',
-          icon: <Bot className="w-3.5 h-3.5 text-blue-500 shrink-0" strokeWidth={2} />,
-          largeIcon: <Bot className="w-5 h-5 text-blue-500" strokeWidth={2} />,
+          badgeClass: 'bg-slate-500/15 text-slate-700 dark:text-slate-200 border-slate-400/35',
+          cardClass:
+            'bg-gradient-to-br from-slate-100/95 via-white to-slate-100/70 dark:from-slate-800/60 dark:via-slate-900/90 dark:to-slate-950/95 border-slate-300/80 dark:border-slate-700/80 hover:border-slate-400 dark:hover:border-slate-500 hover:shadow-[0_20px_40px_-14px_rgba(100,116,139,0.28)]',
+          topBarClass: 'bg-gradient-to-r from-slate-400 via-slate-500 to-slate-400',
+          iconWrapClass: 'bg-slate-500/15 dark:bg-slate-700/45 border-slate-400/45 dark:border-slate-600/50',
+          accentTextClass: 'text-slate-600 dark:text-slate-300',
+          icon: <Bot className="w-3.5 h-3.5 text-slate-600 dark:text-slate-300 shrink-0" strokeWidth={2} />,
+          largeIcon: <Bot className="w-5 h-5 text-slate-600 dark:text-slate-300" strokeWidth={2} />,
         };
     }
   };
@@ -1773,7 +1808,7 @@ export default function HomePage() {
                     id: 'orchestration',
                     label: 'Orquestração',
                     badge: categoryCounts.orchestration,
-                    accent: 'cyan',
+                    accent: 'indigo',
                     icon: <Cpu className="w-4 h-4" strokeWidth={2} />,
                   },
                   {
@@ -1912,12 +1947,16 @@ export default function HomePage() {
                 return (
                   <article
                     key={agent.name}
-                    className="glow-card p-5 flex flex-col justify-between gap-4 group relative"
+                    className={`p-5 pt-6 rounded-3xl border backdrop-blur-xl shadow-[0_12px_30px_-14px_rgba(15,23,42,0.14)] dark:shadow-[0_20px_45px_-15px_rgba(0,0,0,0.65)] transition-all duration-300 flex flex-col justify-between gap-4 group relative overflow-hidden ${catMeta.cardClass}`}
                   >
+                    <div
+                      aria-hidden="true"
+                      className={`absolute inset-x-0 top-0 h-1.5 ${catMeta.topBarClass}`}
+                    />
                     <div className="space-y-3.5">
                       {/* Topo limpo: Ícone + Título em pt-BR + /comando + Categoria + Remover */}
                       <div className="flex items-start gap-3">
-                        <div className="w-11 h-11 rounded-2xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-center justify-center shrink-0 mt-0.5">
+                        <div className={`w-11 h-11 rounded-2xl border flex items-center justify-center shrink-0 mt-0.5 ${catMeta.iconWrapClass}`}>
                           {catMeta.largeIcon}
                         </div>
 
@@ -2056,7 +2095,7 @@ export default function HomePage() {
 
                       {/* Para que serve — descrição concreta e útil */}
                       <div className="space-y-1">
-                        <span className="block text-[10px] font-heading font-extrabold uppercase tracking-wider text-cyan-700 dark:text-cyan-400">
+                        <span className={`block text-[10px] font-heading font-extrabold uppercase tracking-wider ${catMeta.accentTextClass}`}>
                           Para que serve
                         </span>
                         <p className="text-[13px] text-slate-800 dark:text-slate-100 leading-relaxed line-clamp-3">
