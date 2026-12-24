@@ -599,9 +599,10 @@ export function getSimplePtBrDescription(params: {
   const normalizedCat = normalizeCategory(params.category);
   const curated = KNOWN_AGENT_PT[cleanName];
 
+  const customTitle = cleanMarkdownText(params.title || '');
   if (curated) {
     return {
-      title: curated.title,
+      title: customTitle || curated.title,
       whatItDoes: curated.whatItDoes,
       whenToUse: curated.whenToUse,
       needsTranslation: false,

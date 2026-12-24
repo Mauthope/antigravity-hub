@@ -103,7 +103,8 @@ function buildAgentResponse(params: {
   const hasSavedSummary = Boolean(params.summaryPt && !isLowSignalOrGenericText(params.summaryPt));
   const hasSavedWhen = Boolean(params.whenToUsePt && !isLowSignalOrGenericText(params.whenToUsePt));
 
-  const title = curated?.title || details.title || params.rawTitle || params.name;
+  const savedTitle = params.rawTitle && params.rawTitle.trim() ? params.rawTitle.trim() : null;
+  const title = savedTitle || curated?.title || details.title || params.name;
   const whatItDoes = curated?.whatItDoes || (hasSavedSummary ? String(params.summaryPt) : details.whatItDoes);
   const whenToUse = curated?.whenToUse || (hasSavedWhen ? String(params.whenToUsePt) : details.whenToUse);
 
