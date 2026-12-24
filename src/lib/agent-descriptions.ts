@@ -478,6 +478,17 @@ const KNOWN_AGENT_PT: Record<string, CuratedAgentInfo> = {
       'Quando quiser reconstruir um objeto, cenário ou personagem em 3D interativo a partir de uma imagem.',
     author: 'Comunidade Open-Source',
   },
+  markitdown: {
+    title: 'MarkItDown PDF',
+    whatItDoes:
+      'Utilitário open-source da Microsoft que converte PDFs e outros arquivos (Word, Excel, PowerPoint, HTML, áudio etc.) em Markdown limpo, reduzindo o consumo de tokens ao enviar documentos para o chat com IA.',
+    whenToUse:
+      'Sempre que precisar colar ou analisar PDFs e documentos longos no chat gastando menos tokens e mantendo a estrutura do texto.',
+    author: 'Microsoft (@microsoft)',
+    authorUrl: 'https://github.com/microsoft',
+    sourceUrl: 'https://github.com/microsoft/markitdown',
+    license: 'MIT',
+  },
 };
 
 export function getCuratedAgentPt(name?: string | null): CuratedAgentInfo | null {
