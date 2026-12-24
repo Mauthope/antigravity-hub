@@ -127,7 +127,7 @@ function buildAgentResponse(params: {
     authorUrl: resolvedAuthorUrl,
     summaryPt: hasSavedSummary ? params.summaryPt : curated?.whatItDoes || null,
     whenToUsePt: hasSavedWhen ? params.whenToUsePt : curated?.whenToUse || null,
-    originalTitle: details.originalTitle || params.rawTitle || params.name,
+    originalTitle: savedTitle || details.originalTitle || params.name,
     originalWhatItDoes: details.originalWhatItDoes,
     originalWhenToUse: details.originalWhenToUse,
     needsTranslation: curated ? false : !hasSavedSummary && details.needsTranslation,
@@ -633,17 +633,19 @@ export async function PATCH(request: Request) {
         );
       }
 
-      const cleanName = String(name)
+      const exactName = String(name).trim();
+      const cleanName = exactName
         .toLowerCase()
         .replace(/[^a-z0-9_-]/g, '-')
         .replace(/^-|-$/g, '');
+      const safeTitle = rawTitle.slice(0, 250);
 
       let updatedAgent: any = null;
       let updatedInDb = false;
 
       if (resolved) {
         try {
-          const { row } = await updateAgentTitleInDb(cleanName, rawTitle);
+          const { row } = await updateAgentTitleInDb(exactName, safeTitle);
           updatedInDb = true;
           updatedAgent = buildAgentResponse({
             id: row.id,
@@ -662,13 +664,22 @@ export async function PATCH(request: Request) {
           });
         } catch (dbErr) {
           console.error('[PATCH /api/agents] Erro ao atualizar título no Neon DB:', dbErr);
+          const msg = dbErr instanceof Error ? dbErr.message : String(dbErr);
+          const isNotFound = /não encontrado/i.test(msg);
+          return NextResponse.json(
+            {
+              error: msg || 'Falha ao atualizar título no banco de dados Neon.',
+              updatedInDb: false,
+            },
+            { status: isNotFound ? 404 : 500 }
+          );
         }
       }
 
       return NextResponse.json({
         success: true,
-        name: cleanName,
-        title: rawTitle,
+        name: updatedAgent?.name || cleanName,
+        title: safeTitle,
         updatedInDb,
         agent: updatedAgent,
       });

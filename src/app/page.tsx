@@ -343,7 +343,7 @@ export default function HomePage() {
         if (getCuratedAgentPt(cleanName)) return null;
         if (agent.summaryPt && !isLikelyEnglish(agent.summaryPt, 'body')) return null;
 
-        const rawTitle = cleanMarkdownText(agent.originalTitle || agent.title || agent.name);
+        const rawTitle = cleanMarkdownText(agent.title || agent.originalTitle || agent.name);
         const rawWhat = cleanMarkdownText(agent.originalWhatItDoes || agent.whatItDoes || '');
         const rawWhen = cleanMarkdownText(agent.originalWhenToUse || agent.whenToUse || '');
         const sourceSig = `${rawTitle}|${rawWhat.slice(0, 80)}|${rawWhen.slice(0, 60)}`;
@@ -813,24 +813,39 @@ export default function HomePage() {
   };
 
   const handleSaveTitle = async (name: string) => {
-    const cleanTitle = editingTitle.trim();
+    const cleanTitle = editingTitle.trim().slice(0, 250);
     if (!cleanTitle) {
       showToast('O título não pode ficar vazio.');
       return;
     }
 
     const prevAgents = [...agents];
+    const prevPreview = previewAgent;
+    const prevCache = { ...translationCache };
     setIsSavingTitle(true);
 
-    // Atualização otimista imediata na UI
+    // Atualização otimista imediata na UI (title + originalTitle)
     const updated = agents.map((a) =>
-      a.name === name ? { ...a, title: cleanTitle } : a
+      a.name === name ? { ...a, title: cleanTitle, originalTitle: cleanTitle } : a
     );
     setAgents(updated);
     saveToStorage(updated);
 
+    // Remove eventual título antigo salvo no cache de tradução local
+    setTranslationCache((prev) => {
+      if (!prev[name]) return prev;
+      const next = { ...prev };
+      delete next[name];
+      try {
+        localStorage.setItem(TRANSLATION_CACHE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+
     if (previewAgent && previewAgent.name === name) {
-      setPreviewAgent({ ...previewAgent, title: cleanTitle });
+      setPreviewAgent({ ...previewAgent, title: cleanTitle, originalTitle: cleanTitle });
     }
 
     try {
@@ -839,12 +854,34 @@ export default function HomePage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name, title: cleanTitle }),
       });
-      const data = await res.json();
-      if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || (dbConnected && data.updatedInDb === false)) {
         showToast(data.error || 'Falha ao salvar título no servidor.');
         setAgents(prevAgents);
         saveToStorage(prevAgents);
+        setPreviewAgent(prevPreview);
+        setTranslationCache(prevCache);
+        try {
+          localStorage.setItem(TRANSLATION_CACHE_KEY, JSON.stringify(prevCache));
+        } catch {
+          // ignore
+        }
       } else {
+        if (data.agent) {
+          const syncedAgent: AgentMd = {
+            ...data.agent,
+            title: data.agent.title || cleanTitle,
+            originalTitle: data.agent.title || cleanTitle,
+          };
+          setAgents((prev) => {
+            const next = prev.map((a) => (a.name === name ? syncedAgent : a));
+            saveToStorage(next);
+            return next;
+          });
+          if (previewAgent && previewAgent.name === name) {
+            setPreviewAgent(syncedAgent);
+          }
+        }
         showToast(`Título atualizado para '${cleanTitle}'.`);
         setEditingAgentName(null);
         setEditingTitle('');
@@ -856,6 +893,13 @@ export default function HomePage() {
       showToast('Erro de conexão ao salvar título.');
       setAgents(prevAgents);
       saveToStorage(prevAgents);
+      setPreviewAgent(prevPreview);
+      setTranslationCache(prevCache);
+      try {
+        localStorage.setItem(TRANSLATION_CACHE_KEY, JSON.stringify(prevCache));
+      } catch {
+        // ignore
+      }
     } finally {
       setIsSavingTitle(false);
     }
@@ -992,7 +1036,7 @@ export default function HomePage() {
   };
 
   const getAgentOriginalFields = (agent: AgentMd) => {
-    const rawTitle = cleanMarkdownText(agent.originalTitle || agent.title || agent.name);
+    const rawTitle = cleanMarkdownText(agent.title || agent.originalTitle || agent.name);
     const rawWhat = cleanMarkdownText(agent.originalWhatItDoes || agent.whatItDoes || '');
     const rawWhen = cleanMarkdownText(agent.originalWhenToUse || agent.whenToUse || '');
     const sourceSig = `${rawTitle}|${rawWhat.slice(0, 80)}|${rawWhen.slice(0, 60)}`;
@@ -1004,6 +1048,7 @@ export default function HomePage() {
       agent.category || detectAgentCategory(agent.name, agent.content || '')
     );
     const curated = getCuratedAgentPt(agent.name);
+    const savedTitle = agent.title && agent.title.trim() ? agent.title.trim() : '';
     const { rawTitle, rawWhat, rawWhen, sourceSig } = getAgentOriginalFields(agent);
     const cached = translationCache[agent.name];
     const hasFreshCache = Boolean(cached && cached.sourceSig === sourceSig);
@@ -1044,10 +1089,10 @@ export default function HomePage() {
       sourceUrl: resolvedSourceUrl,
       license: resolvedLicense,
       title: curated
-        ? curated.title
+        ? savedTitle || curated.title
         : hasFreshCache && cached?.title
         ? cached.title
-        : localized.title,
+        : savedTitle || localized.title,
       whatItDoes: curated
         ? curated.whatItDoes
         : hasServerSummary

@@ -744,22 +744,23 @@ export async function updateAgentTitleInDb(
     throw new Error('Nenhuma variável de conexão com o Neon encontrada no ambiente.');
   }
 
-  const cleanName = name
+  const rawName = name.trim();
+  const cleanName = rawName
     .toLowerCase()
     .replace(/[^a-z0-9_-]/g, '-')
     .replace(/^-|-$/g, '');
-  const cleanTitle = title.trim();
+  const cleanTitle = title.trim().slice(0, 250);
 
   const sql = neon(resolved.connectionString);
   const rows = await sql`
     UPDATE agents
     SET title = ${cleanTitle}, updated_at = CURRENT_TIMESTAMP
-    WHERE name = ${cleanName}
+    WHERE name = ${rawName} OR name = ${cleanName}
     RETURNING id, name, title, content, file_name, category, source_url, license, author, author_url, summary_pt, when_to_use_pt, created_at, updated_at;
   `;
 
   if (!rows || rows.length === 0) {
-    throw new Error(`Agente '${cleanName}' não encontrado no banco de dados Neon.`);
+    throw new Error(`Agente '${cleanName || rawName}' não encontrado no banco de dados Neon.`);
   }
 
   return {
