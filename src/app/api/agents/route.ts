@@ -12,6 +12,7 @@ import {
   loadBundledAgentsFromRepo,
   updateAgentCategoryInDb,
   updateAgentTitleInDb,
+  updateAgentFavoriteInDb,
   updateLocalAgentFileCategory,
   updateMarkdownFrontmatterCategory,
 } from '@/lib/db';
@@ -74,6 +75,7 @@ function buildAgentResponse(params: {
   authorUrl?: string | null;
   summaryPt?: string | null;
   whenToUsePt?: string | null;
+  isFavorite?: boolean;
   database: string;
 }) {
   const curated = getCuratedAgentPt(params.name);
@@ -137,6 +139,7 @@ function buildAgentResponse(params: {
     chatCommand: `/${params.name}`,
     sourceUrl: resolvedSourceUrl,
     license: resolvedLicense,
+    isFavorite: Boolean(params.isFavorite),
     database: params.database,
   };
 }
@@ -156,9 +159,11 @@ export async function GET(request: Request) {
       const sql = neon(resolved.connectionString);
       const rows = await sql`
         SELECT id, name, title, content, file_name, category, source_url, license,
-               author, author_url, summary_pt, when_to_use_pt, created_at, updated_at
+               author, author_url, summary_pt, when_to_use_pt,
+               COALESCE(is_favorite, FALSE) AS is_favorite,
+               created_at, updated_at
         FROM agents
-        ORDER BY id DESC;
+        ORDER BY COALESCE(is_favorite, FALSE) DESC, id DESC;
       `;
 
       const allAgents = (rows || []).map((r) =>
@@ -175,6 +180,7 @@ export async function GET(request: Request) {
           authorUrl: r.author_url ? String(r.author_url) : null,
           summaryPt: r.summary_pt ? String(r.summary_pt) : null,
           whenToUsePt: r.when_to_use_pt ? String(r.when_to_use_pt) : null,
+          isFavorite: Boolean(r.is_favorite),
           database: 'Neon PostgreSQL',
         })
       );
@@ -616,6 +622,69 @@ export async function PATCH(request: Request) {
 
     const rawCategory = body.category;
     const rawTitle = typeof body.title === 'string' ? body.title.trim() : undefined;
+    const rawFavorite = typeof body.isFavorite === 'boolean' ? body.isFavorite : undefined;
+
+    // Atualização de favorito individual: { name: string, isFavorite: boolean }
+    if (rawFavorite !== undefined && !Array.isArray(body.names) && !rawCategory && rawTitle === undefined) {
+      const { name } = body;
+      if (!name) {
+        return NextResponse.json(
+          { error: 'Nome do agente é obrigatório.' },
+          { status: 400 }
+        );
+      }
+
+      const exactName = String(name).trim();
+      const cleanName = exactName
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]/g, '-')
+        .replace(/^-|-$/g, '');
+
+      let updatedAgent: any = null;
+      let updatedInDb = false;
+
+      if (resolved) {
+        try {
+          const { row } = await updateAgentFavoriteInDb(exactName, rawFavorite);
+          updatedInDb = true;
+          updatedAgent = buildAgentResponse({
+            id: row.id,
+            name: row.name,
+            fileName: row.file_name,
+            rawTitle: row.title,
+            content: row.content,
+            category: row.category,
+            sourceUrl: row.source_url,
+            license: row.license,
+            author: row.author,
+            authorUrl: row.author_url,
+            summaryPt: row.summary_pt,
+            whenToUsePt: row.when_to_use_pt,
+            isFavorite: Boolean(row.is_favorite),
+            database: 'Neon PostgreSQL',
+          });
+        } catch (dbErr) {
+          console.error('[PATCH /api/agents] Erro ao atualizar favorito no Neon DB:', dbErr);
+          const msg = dbErr instanceof Error ? dbErr.message : String(dbErr);
+          const isNotFound = /não encontrado/i.test(msg);
+          return NextResponse.json(
+            {
+              error: msg || 'Falha ao atualizar favorito no banco de dados Neon.',
+              updatedInDb: false,
+            },
+            { status: isNotFound ? 404 : 500 }
+          );
+        }
+      }
+
+      return NextResponse.json({
+        success: true,
+        name: updatedAgent?.name || cleanName,
+        isFavorite: rawFavorite,
+        updatedInDb,
+        agent: updatedAgent,
+      });
+    }
 
     // Atualização de título individual: { name: string, title: string }
     if (rawTitle !== undefined && !Array.isArray(body.names) && !rawCategory) {
@@ -660,6 +729,7 @@ export async function PATCH(request: Request) {
             authorUrl: row.author_url,
             summaryPt: row.summary_pt,
             whenToUsePt: row.when_to_use_pt,
+            isFavorite: Boolean(row.is_favorite),
             database: 'Neon PostgreSQL',
           });
         } catch (dbErr) {
@@ -783,6 +853,7 @@ export async function PATCH(request: Request) {
           authorUrl: row.author_url,
           summaryPt: row.summary_pt,
           whenToUsePt: row.when_to_use_pt,
+          isFavorite: Boolean(row.is_favorite),
           database: 'Neon PostgreSQL',
         });
       } catch (dbErr) {

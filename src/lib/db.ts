@@ -13,6 +13,7 @@ export interface DbAgent {
   author_url?: string | null;
   summary_pt?: string | null;
   when_to_use_pt?: string | null;
+  is_favorite?: boolean;
   created_at?: string;
   updated_at?: string;
 }
@@ -249,6 +250,7 @@ export async function initDb(): Promise<ResolvedDbEnv | null> {
         author_url VARCHAR(500),
         summary_pt TEXT,
         when_to_use_pt TEXT,
+        is_favorite BOOLEAN DEFAULT FALSE,
         created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
         updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
       );
@@ -258,6 +260,7 @@ export async function initDb(): Promise<ResolvedDbEnv | null> {
     await sql`ALTER TABLE agents ADD COLUMN IF NOT EXISTS author_url VARCHAR(500);`;
     await sql`ALTER TABLE agents ADD COLUMN IF NOT EXISTS summary_pt TEXT;`;
     await sql`ALTER TABLE agents ADD COLUMN IF NOT EXISTS when_to_use_pt TEXT;`;
+    await sql`ALTER TABLE agents ADD COLUMN IF NOT EXISTS is_favorite BOOLEAN DEFAULT FALSE;`;
 
     // Sincroniza agentes nativos do repositório (sem sobrescrever edições já feitas no banco)
     const bundled = loadBundledAgentsFromRepo();
@@ -627,7 +630,7 @@ export async function upsertAgentInDb(params: {
       summary_pt = COALESCE(EXCLUDED.summary_pt, agents.summary_pt),
       when_to_use_pt = COALESCE(EXCLUDED.when_to_use_pt, agents.when_to_use_pt),
       updated_at = CURRENT_TIMESTAMP
-    RETURNING id, name, title, content, file_name, category, source_url, license, author, author_url, summary_pt, when_to_use_pt, created_at, updated_at;
+    RETURNING id, name, title, content, file_name, category, source_url, license, author, author_url, summary_pt, when_to_use_pt, COALESCE(is_favorite, FALSE) AS is_favorite, created_at, updated_at;
   `;
 
   if (!rows || rows.length === 0) {
@@ -674,7 +677,7 @@ export async function updateAgentEnrichmentInDb(params: {
       content = COALESCE(${params.content || null}, content),
       updated_at = CURRENT_TIMESTAMP
     WHERE name = ${params.name}
-    RETURNING id, name, title, content, file_name, category, source_url, license, author, author_url, summary_pt, when_to_use_pt, created_at, updated_at;
+    RETURNING id, name, title, content, file_name, category, source_url, license, author, author_url, summary_pt, when_to_use_pt, COALESCE(is_favorite, FALSE) AS is_favorite, created_at, updated_at;
   `;
 
   if (!rows || rows.length === 0) return null;
@@ -719,7 +722,7 @@ export async function updateAgentCategoryInDb(
     UPDATE agents
     SET category = ${validCategory}, updated_at = CURRENT_TIMESTAMP
     WHERE name = ${cleanName}
-    RETURNING id, name, title, content, file_name, category, source_url, license, author, author_url, summary_pt, when_to_use_pt, created_at, updated_at;
+    RETURNING id, name, title, content, file_name, category, source_url, license, author, author_url, summary_pt, when_to_use_pt, COALESCE(is_favorite, FALSE) AS is_favorite, created_at, updated_at;
   `;
 
   if (!rows || rows.length === 0) {
@@ -756,7 +759,43 @@ export async function updateAgentTitleInDb(
     UPDATE agents
     SET title = ${cleanTitle}, updated_at = CURRENT_TIMESTAMP
     WHERE name = ${rawName} OR name = ${cleanName}
-    RETURNING id, name, title, content, file_name, category, source_url, license, author, author_url, summary_pt, when_to_use_pt, created_at, updated_at;
+    RETURNING id, name, title, content, file_name, category, source_url, license, author, author_url, summary_pt, when_to_use_pt, COALESCE(is_favorite, FALSE) AS is_favorite, created_at, updated_at;
+  `;
+
+  if (!rows || rows.length === 0) {
+    throw new Error(`Agente '${cleanName || rawName}' não encontrado no banco de dados Neon.`);
+  }
+
+  return {
+    row: rows[0] as DbAgent,
+    dbMeta: resolved,
+  };
+}
+
+/**
+ * Atualiza o status de favorito de um agente no banco de dados Neon PostgreSQL.
+ */
+export async function updateAgentFavoriteInDb(
+  name: string,
+  isFavorite: boolean
+): Promise<{ row: DbAgent; dbMeta: ResolvedDbEnv }> {
+  const resolved = await initDb();
+  if (!resolved) {
+    throw new Error('Nenhuma variável de conexão com o Neon encontrada no ambiente.');
+  }
+
+  const rawName = name.trim();
+  const cleanName = rawName
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, '-')
+    .replace(/^-|-$/g, '');
+
+  const sql = neon(resolved.connectionString);
+  const rows = await sql`
+    UPDATE agents
+    SET is_favorite = ${Boolean(isFavorite)}, updated_at = CURRENT_TIMESTAMP
+    WHERE name = ${rawName} OR name = ${cleanName}
+    RETURNING id, name, title, content, file_name, category, source_url, license, author, author_url, summary_pt, when_to_use_pt, COALESCE(is_favorite, FALSE) AS is_favorite, created_at, updated_at;
   `;
 
   if (!rows || rows.length === 0) {

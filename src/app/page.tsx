@@ -34,6 +34,7 @@ import {
   Pencil,
   Menu,
   Globe,
+  Star,
 } from 'lucide-react';
 import { GlassCapsuleButton } from '@/components/ui/glass-capsule-button';
 import { MetricCard } from '@/components/ui/metric-card';
@@ -71,6 +72,7 @@ interface AgentMd {
   chatCommand: string;
   sourceUrl?: string | null;
   license?: string | null;
+  isFavorite?: boolean;
   database?: string;
 }
 
@@ -96,12 +98,13 @@ interface DbDetails {
 
 const STORAGE_KEY = 'antigravity_hub_agents_v4';
 const TRANSLATION_CACHE_KEY = 'antigravity_hub_pt_translations_v1';
+const FAVORITES_STORAGE_KEY = 'antigravity_hub_favorites_v1';
 const REMOTE_MCP_ENDPOINT = 'https://antigravity-hub-kohl.vercel.app/api/mcp';
 
 export default function HomePage() {
   const [agents, setAgents] = useState<AgentMd[]>([]);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<'all' | 'upload' | 'github'>('all');
+  const [activeTab, setActiveTab] = useState<'favorites' | 'all' | 'upload' | 'github'>('favorites');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [batchTargetCategory, setBatchTargetCategory] = useState<string>('');
@@ -183,8 +186,21 @@ export default function HomePage() {
   const saveToStorage = (list: AgentMd[]) => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
+      const favNames = list.filter((a) => a.isFavorite).map((a) => a.name);
+      localStorage.setItem(FAVORITES_STORAGE_KEY, JSON.stringify(favNames));
     } catch {
       // ignore
+    }
+  };
+
+  const readLocalFavoriteSet = (): Set<string> => {
+    try {
+      const raw = localStorage.getItem(FAVORITES_STORAGE_KEY);
+      if (!raw) return new Set();
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? new Set(parsed.map(String)) : new Set();
+    } catch {
+      return new Set();
     }
   };
 
@@ -273,13 +289,22 @@ export default function HomePage() {
         setAgents(serverList);
         saveToStorage(serverList);
       } else {
+        const localFavs = readLocalFavoriteSet();
         const mergedMap = new Map<string, AgentMd>();
         for (const item of serverList) {
-          mergedMap.set(item.name, { ...item, database: 'Cache Local' });
+          mergedMap.set(item.name, {
+            ...item,
+            isFavorite: Boolean(item.isFavorite || localFavs.has(item.name)),
+            database: 'Cache Local',
+          });
         }
         for (const localItem of cachedLocal) {
           if (!mergedMap.has(localItem.name)) {
-            mergedMap.set(localItem.name, { ...localItem, database: 'Cache Local' });
+            mergedMap.set(localItem.name, {
+              ...localItem,
+              isFavorite: Boolean(localItem.isFavorite || localFavs.has(localItem.name)),
+              database: 'Cache Local',
+            });
           }
         }
         const mergedList = Array.from(mergedMap.values());
@@ -450,11 +475,22 @@ export default function HomePage() {
             if (u?.name) map.set(u.name, u);
           }
           setAgents((prev) => {
-            const next = prev.map((a) => map.get(a.name) || a);
+            const next = prev.map((a) => {
+              const enriched = map.get(a.name);
+              return enriched
+                ? { ...enriched, isFavorite: enriched.isFavorite ?? a.isFavorite }
+                : a;
+            });
             saveToStorage(next);
             return next;
           });
-          setPreviewAgent((prev) => (prev && map.get(prev.name) ? map.get(prev.name)! : prev));
+          setPreviewAgent((prev) => {
+            if (!prev) return prev;
+            const enriched = map.get(prev.name);
+            return enriched
+              ? { ...enriched, isFavorite: enriched.isFavorite ?? prev.isFavorite }
+              : prev;
+          });
           if (!opts.silent) {
             showToast(
               `${data.updatedAgents.length} card(s) pesquisados e enriquecidos com autor e descrição útil.`
@@ -896,6 +932,58 @@ export default function HomePage() {
     }
   };
 
+  const handleToggleFavorite = async (agent: AgentMd) => {
+    const nextFav = !agent.isFavorite;
+    const prevAgents = [...agents];
+    const prevPreview = previewAgent;
+
+    const updated = agents.map((a) =>
+      a.name === agent.name ? { ...a, isFavorite: nextFav } : a
+    );
+    setAgents(updated);
+    saveToStorage(updated);
+
+    if (previewAgent && previewAgent.name === agent.name) {
+      setPreviewAgent({ ...previewAgent, isFavorite: nextFav });
+    }
+
+    showToast(
+      nextFav
+        ? `'${agent.title}' adicionado aos Favoritos.`
+        : `'${agent.title}' removido dos Favoritos.`
+    );
+
+    try {
+      const res = await fetch('/api/agents', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: agent.name, isFavorite: nextFav }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || (dbConnected && data.updatedInDb === false)) {
+        showToast(data.error || 'Falha ao salvar favorito no servidor.');
+        setAgents(prevAgents);
+        saveToStorage(prevAgents);
+        setPreviewAgent(prevPreview);
+      } else if (data.agent) {
+        setAgents((prev) => {
+          const next = prev.map((a) =>
+            a.name === agent.name ? { ...a, isFavorite: Boolean(data.agent.isFavorite) } : a
+          );
+          saveToStorage(next);
+          return next;
+        });
+      }
+    } catch {
+      if (dbConnected) {
+        showToast('Erro de conexão ao salvar favorito.');
+        setAgents(prevAgents);
+        saveToStorage(prevAgents);
+        setPreviewAgent(prevPreview);
+      }
+    }
+  };
+
   const handleBatchMoveCategory = async (targetCategory: string) => {
     if (!targetCategory || targetCategory === 'all' || filteredAgents.length === 0) return;
     const catMeta = getCategoryMeta(targetCategory);
@@ -1140,22 +1228,27 @@ export default function HomePage() {
     };
   });
 
+  const favoriteAgents = normalizedAgents.filter((a) => Boolean(a.isFavorite));
+  const favoriteCount = favoriteAgents.length;
+  const isCatalogTab = activeTab === 'favorites' || activeTab === 'all';
+  const catalogBaseAgents = activeTab === 'favorites' ? favoriteAgents : normalizedAgents;
+
   const categoryCounts: Record<string, number> = {
-    all: normalizedAgents.length,
-    design: normalizedAgents.filter((a) => a.category === 'design').length,
-    development: normalizedAgents.filter((a) => a.category === 'development').length,
-    architecture: normalizedAgents.filter((a) => a.category === 'architecture').length,
-    security: normalizedAgents.filter((a) => a.category === 'security').length,
-    data: normalizedAgents.filter((a) => a.category === 'data').length,
-    orchestration: normalizedAgents.filter((a) => a.category === 'orchestration').length,
-    general: normalizedAgents.filter((a) => a.category === 'general').length,
+    all: catalogBaseAgents.length,
+    design: catalogBaseAgents.filter((a) => a.category === 'design').length,
+    development: catalogBaseAgents.filter((a) => a.category === 'development').length,
+    architecture: catalogBaseAgents.filter((a) => a.category === 'architecture').length,
+    security: catalogBaseAgents.filter((a) => a.category === 'security').length,
+    data: catalogBaseAgents.filter((a) => a.category === 'data').length,
+    orchestration: catalogBaseAgents.filter((a) => a.category === 'orchestration').length,
+    general: catalogBaseAgents.filter((a) => a.category === 'general').length,
   };
 
-  const activeCategoriesCount = Object.keys(categoryCounts).filter(
-    (k) => k !== 'all' && categoryCounts[k] > 0
+  const activeCategoriesCount = AGENT_CATEGORIES.filter((cat) =>
+    normalizedAgents.some((a) => a.category === cat.id)
   ).length;
 
-  const filteredAgents = normalizedAgents.filter((agent) => {
+  const filteredAgents = catalogBaseAgents.filter((agent) => {
     const cat = agent.category;
     const matchesCat =
       selectedCategory === 'all' || cat === normalizeCategory(selectedCategory);
@@ -1428,13 +1521,28 @@ export default function HomePage() {
             <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button
                 type="button"
+                onClick={() => setActiveTab('favorites')}
+                className={`glossy-pill h-10 px-4 text-xs gap-1.5 ${
+                  activeTab === 'favorites' ? 'glossy-pill-amber' : 'glossy-pill-white'
+                }`}
+              >
+                <Star
+                  className={`w-3.5 h-3.5 shrink-0 relative z-10 ${
+                    activeTab === 'favorites' ? 'fill-white' : 'text-[#D97706]'
+                  }`}
+                  strokeWidth={2.2}
+                />
+                <span className="relative z-10 whitespace-nowrap">Favoritos</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => setActiveTab('all')}
                 className={`glossy-pill h-10 px-4 text-xs gap-1.5 ${
                   activeTab === 'all' ? 'glossy-pill-blue' : 'glossy-pill-white'
                 }`}
               >
                 <Bot className="w-3.5 h-3.5 shrink-0 relative z-10" strokeWidth={2.2} />
-                <span className="relative z-10 whitespace-nowrap">Catálogo</span>
+                <span className="relative z-10 whitespace-nowrap">Todos</span>
               </button>
               <button
                 type="button"
@@ -1466,13 +1574,13 @@ export default function HomePage() {
             title="Agentes Prontos"
             value={agents.length}
             unit="ativos"
-            pillText="Catálogo Ativo"
+            pillText={`${favoriteCount} favoritos`}
             sentiment="positive"
-            subtitle="Disponíveis no Hub"
-            icon={Bot}
+            subtitle="Ver favoritos"
+            icon={Star}
             accent="cyan"
             onClick={() => {
-              setActiveTab('all');
+              setActiveTab('favorites');
               setSelectedCategory('all');
             }}
           />
@@ -1521,8 +1629,20 @@ export default function HomePage() {
               layout="scroll"
               tabs={[
                 {
+                  id: 'favorites',
+                  label: 'Favoritos',
+                  badge: favoriteCount,
+                  accent: 'amber',
+                  icon: (
+                    <Star
+                      className={`w-3.5 h-3.5 ${activeTab === 'favorites' ? 'fill-white' : ''}`}
+                      strokeWidth={2.2}
+                    />
+                  ),
+                },
+                {
                   id: 'all',
-                  label: 'Catálogo Completo',
+                  label: 'Todos',
                   badge: agents.length,
                   accent: 'cyan',
                   icon: <Bot className="w-3.5 h-3.5" strokeWidth={2.2} />,
@@ -1542,10 +1662,10 @@ export default function HomePage() {
                 },
               ]}
               activeId={activeTab}
-              onChange={(id) => setActiveTab(id as 'all' | 'upload' | 'github')}
+              onChange={(id) => setActiveTab(id as 'favorites' | 'all' | 'upload' | 'github')}
             />
 
-            {activeTab === 'all' && (
+            {isCatalogTab && (
               <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 min-w-0">
                 <div className="relative flex-1 sm:w-72 lg:w-80 min-w-0">
                   <Search
@@ -1588,7 +1708,7 @@ export default function HomePage() {
             )}
           </div>
 
-          {activeTab === 'all' && (
+          {isCatalogTab && (
             <div className="pt-3 border-t border-[#0B1B3F]/[0.07]">
               <TactilePillTabs
                 layout="scroll"
@@ -1660,7 +1780,7 @@ export default function HomePage() {
         </section>
 
         {/* FORMULÁRIOS FOCADOS: SUBIR .MD OU IMPORTAR GITHUB */}
-        {activeTab !== 'all' && (
+        {!isCatalogTab && (
           <section className="max-w-3xl mx-auto w-full">
             {activeTab === 'upload' && (
               <div className="glass-panel p-5 sm:p-6 lg:p-7 space-y-5">
@@ -1929,17 +2049,23 @@ export default function HomePage() {
         )}
 
         {/* CATÁLOGO DE AGENTES */}
+        {isCatalogTab && (
         <section className="space-y-4 sm:space-y-5">
           {/* Cabeçalho da Seção + Barra de Ações em Lote */}
           <div className="glass-panel p-4 sm:px-5 flex flex-col md:flex-row md:items-center justify-between gap-3">
             <div className="min-w-0 space-y-1">
               <div className="flex flex-wrap items-center gap-2">
+                {activeTab === 'favorites' && (
+                  <Star className="w-5 h-5 text-[#D97706] fill-[#F59E0B] shrink-0" strokeWidth={2.2} />
+                )}
                 <h2 className="font-heading font-extrabold text-lg sm:text-xl text-[#081940] tracking-tight">
-                  Agentes Disponíveis
+                  {activeTab === 'favorites' ? 'Agentes Favoritos' : 'Todos os Agentes'}
                 </h2>
                 <span className="px-2.5 py-0.5 rounded-full text-xs font-extrabold tabular-nums lining-nums bg-blue-600/10 text-[#1D4ED8] border border-blue-400/35 whitespace-nowrap">
                   {filteredAgents.length}
-                  {filteredAgents.length !== agents.length ? ` de ${agents.length}` : ''}
+                  {filteredAgents.length !== catalogBaseAgents.length
+                    ? ` de ${catalogBaseAgents.length}`
+                    : ''}
                 </span>
                 {selectedCategory !== 'all' && (
                   <span className="text-xs font-bold text-[#4B5D82] whitespace-nowrap">
@@ -2086,6 +2212,41 @@ export default function HomePage() {
                 </button>
               </div>
             </div>
+          ) : activeTab === 'favorites' && favoriteCount === 0 ? (
+            <div className="glass-panel p-10 sm:p-12 text-center space-y-4">
+              <div
+                className="w-14 h-14 rounded-2xl text-white flex items-center justify-center mx-auto ring-2 ring-white/80 shadow-[0_12px_24px_-8px_rgba(217,119,6,0.45)]"
+                style={{
+                  background: 'linear-gradient(135deg, #B45309 0%, #D97706 55%, #F59E0B 100%)',
+                }}
+              >
+                <Star className="w-7 h-7 fill-white" strokeWidth={2} />
+              </div>
+              <div className="space-y-1">
+                <h3 className="font-heading font-extrabold text-lg text-[#081940]">
+                  Nenhum Agente Favorito Ainda
+                </h3>
+                <p className="text-xs sm:text-sm text-[#4B5D82] max-w-md mx-auto leading-relaxed">
+                  Clique na estrela de qualquer agente no catálogo para fixá-lo aqui. Sempre que você abrir o Hub, esta guia será exibida primeiro.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('all');
+                    setSelectedCategory('all');
+                    setSearchQuery('');
+                  }}
+                  className="glossy-pill glossy-pill-blue h-10 px-5 text-xs gap-1.5"
+                >
+                  <Bot className="w-3.5 h-3.5 shrink-0 relative z-10" strokeWidth={2.2} />
+                  <span className="relative z-10 whitespace-nowrap">
+                    Explorar Todos ({agents.length})
+                  </span>
+                </button>
+              </div>
+            </div>
           ) : filteredAgents.length === 0 ? (
             <div className="glass-panel p-10 sm:p-12 text-center space-y-4">
               <div className="w-14 h-14 rounded-2xl bg-slate-100 border border-slate-200 text-[#4B5D82] flex items-center justify-center mx-auto">
@@ -2101,16 +2262,30 @@ export default function HomePage() {
                   &rdquo;{searchQuery ? `, Busca: "${searchQuery}"` : ''}).
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedCategory('all');
-                  setSearchQuery('');
-                }}
-                className="glossy-pill glossy-pill-blue h-10 px-4 text-xs"
-              >
-                Ver Todos ({agents.length})
-              </button>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedCategory('all');
+                    setSearchQuery('');
+                  }}
+                  className="glossy-pill glossy-pill-blue h-10 px-4 text-xs"
+                >
+                  Limpar Filtros ({catalogBaseAgents.length})
+                </button>
+                {activeTab === 'favorites' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab('all');
+                      setSelectedCategory('all');
+                    }}
+                    className="glossy-pill glossy-pill-white h-10 px-4 text-xs"
+                  >
+                    Ver Todos ({agents.length})
+                  </button>
+                )}
+              </div>
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 sm:gap-5">
@@ -2199,6 +2374,33 @@ export default function HomePage() {
                                   {agent.title}
                                 </h3>
                                 <div className="flex items-center gap-1 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleToggleFavorite(agent)}
+                                    aria-pressed={Boolean(agent.isFavorite)}
+                                    className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                                      agent.isFavorite
+                                        ? 'bg-amber-500/15 text-[#D97706] ring-1 ring-amber-400/50 hover:bg-amber-500/25'
+                                        : 'text-[#4B5D82] hover:text-[#D97706] hover:bg-amber-500/12'
+                                    }`}
+                                    title={
+                                      agent.isFavorite
+                                        ? 'Remover dos favoritos'
+                                        : 'Adicionar aos favoritos'
+                                    }
+                                    aria-label={
+                                      agent.isFavorite
+                                        ? `Remover ${agent.name} dos favoritos`
+                                        : `Adicionar ${agent.name} aos favoritos`
+                                    }
+                                  >
+                                    <Star
+                                      className={`w-3.5 h-3.5 ${
+                                        agent.isFavorite ? 'fill-[#F59E0B] text-[#D97706]' : ''
+                                      }`}
+                                      strokeWidth={2.2}
+                                    />
+                                  </button>
                                   <button
                                     type="button"
                                     onClick={() => handleStartEditTitle(agent)}
@@ -2380,6 +2582,7 @@ export default function HomePage() {
             </div>
           )}
         </section>
+        )}
       </main>
 
       {/* RODAPÉ EXECUTIVO (AppFooter DesignerOrbital) */}
@@ -2536,20 +2739,39 @@ export default function HomePage() {
             </div>
 
             <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2 pt-3 border-t border-[#0B1B3F]/10">
-              <button
-                type="button"
-                onClick={() => handleEnrichAgents({ names: [previewAgent.name], force: true })}
-                disabled={isEnriching}
-                className="glossy-pill glossy-pill-violet min-h-[44px] px-4 text-xs gap-1.5 w-full sm:w-auto"
-              >
-                <RefreshCw
-                  className={`w-3.5 h-3.5 shrink-0 relative z-10 ${isEnriching ? 'animate-spin' : ''}`}
-                  strokeWidth={2.2}
-                />
-                <span className="relative z-10 whitespace-nowrap">
-                  {isEnriching ? 'Pesquisando...' : 'Atualizar Info'}
-                </span>
-              </button>
+              <div className="flex flex-col-reverse sm:flex-row sm:items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleToggleFavorite(previewAgent)}
+                  className={`glossy-pill min-h-[44px] px-4 text-xs gap-1.5 w-full sm:w-auto ${
+                    previewAgent.isFavorite ? 'glossy-pill-amber' : 'glossy-pill-white'
+                  }`}
+                >
+                  <Star
+                    className={`w-3.5 h-3.5 shrink-0 relative z-10 ${
+                      previewAgent.isFavorite ? 'fill-white' : 'text-[#D97706]'
+                    }`}
+                    strokeWidth={2.2}
+                  />
+                  <span className="relative z-10 whitespace-nowrap">
+                    {previewAgent.isFavorite ? 'Favorito' : 'Favoritar'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleEnrichAgents({ names: [previewAgent.name], force: true })}
+                  disabled={isEnriching}
+                  className="glossy-pill glossy-pill-violet min-h-[44px] px-4 text-xs gap-1.5 w-full sm:w-auto"
+                >
+                  <RefreshCw
+                    className={`w-3.5 h-3.5 shrink-0 relative z-10 ${isEnriching ? 'animate-spin' : ''}`}
+                    strokeWidth={2.2}
+                  />
+                  <span className="relative z-10 whitespace-nowrap">
+                    {isEnriching ? 'Pesquisando...' : 'Atualizar Info'}
+                  </span>
+                </button>
+              </div>
 
               <div className="flex flex-col-reverse sm:flex-row sm:items-center gap-2">
                 <button
