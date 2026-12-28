@@ -1,9 +1,32 @@
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
+import { Plus_Jakarta_Sans, JetBrains_Mono } from 'next/font/google';
+import { ExecutiveBackdrop } from '@/components/ui/executive-backdrop';
 import './globals.css';
 
+const plusJakartaSans = Plus_Jakarta_Sans({
+  subsets: ['latin'],
+  weight: ['400', '500', '600', '700', '800'],
+  variable: '--font-plus-jakarta',
+  display: 'swap',
+});
+
+const jetbrainsMono = JetBrains_Mono({
+  subsets: ['latin'],
+  weight: ['400', '500', '600', '700'],
+  variable: '--font-jetbrains-mono',
+  display: 'swap',
+});
+
+export const viewport: Viewport = {
+  width: 'device-width',
+  initialScale: 1,
+  themeColor: '#0a2463',
+};
+
 export const metadata: Metadata = {
-  title: 'Antigravity Hub | Maestro de Agentes & Skills',
-  description: 'Arquitetura Neo-Tactile Porcelain & Obsidian Liquid Glass para orquestração de Agentes Markdown e integração Neon Database.',
+  title: 'Antigravity Hub | Orquestrador de Agentes & Servidor MCP',
+  description:
+    'Orquestração executiva de Agentes Markdown, auditoria de licenças MIT/Apache-2.0 e servidor MCP conectado ao Neon PostgreSQL.',
 };
 
 export default function RootLayout({
@@ -12,17 +35,14 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="pt-BR" className="dark">
-      <head>
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
-        <link
-          href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600&display=swap"
-          rel="stylesheet"
-        />
-      </head>
-      <body className="antialiased selection:bg-cyan-500 selection:text-white">
-        {children}
+    <html
+      lang="pt-BR"
+      className={`${plusJakartaSans.variable} ${jetbrainsMono.variable}`}
+      style={{ colorScheme: 'light' }}
+    >
+      <body className="antialiased min-h-screen custom-scrollbar bg-[#EEF3FB] text-[#0B1B3F] selection:bg-[#00D2FF]/25 selection:text-[#061438]">
+        <ExecutiveBackdrop />
+        <div className="relative z-10 min-h-screen flex flex-col">{children}</div>
       </body>
     </html>
   );

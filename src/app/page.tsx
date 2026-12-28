@@ -17,8 +17,6 @@ import {
   GitPullRequest,
   Trash2,
   Eye,
-  Sun,
-  Moon,
   Code2,
   Palette,
   Cloud,
@@ -34,11 +32,12 @@ import {
   Lightbulb,
   UserCheck,
   Pencil,
+  Menu,
+  Globe,
 } from 'lucide-react';
 import { GlassCapsuleButton } from '@/components/ui/glass-capsule-button';
-import { SquircleKpiCard } from '@/components/ui/squircle-kpi-card';
+import { MetricCard } from '@/components/ui/metric-card';
 import { TactilePillTabs } from '@/components/ui/tactile-pill-tabs';
-import { AkiomWallDock } from '@/components/ui/akiom-wall-dock';
 import { AGENT_CATEGORIES } from '@/types';
 import { detectAgentCategory } from '@/lib/db';
 import {
@@ -97,15 +96,16 @@ interface DbDetails {
 
 const STORAGE_KEY = 'antigravity_hub_agents_v4';
 const TRANSLATION_CACHE_KEY = 'antigravity_hub_pt_translations_v1';
+const REMOTE_MCP_ENDPOINT = 'https://antigravity-hub-kohl.vercel.app/api/mcp';
 
 export default function HomePage() {
   const [agents, setAgents] = useState<AgentMd[]>([]);
   const [loading, setLoading] = useState(true);
-  const [isDark, setIsDark] = useState(true);
   const [activeTab, setActiveTab] = useState<'all' | 'upload' | 'github'>('all');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [batchTargetCategory, setBatchTargetCategory] = useState<string>('');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [translationCache, setTranslationCache] = useState<Record<string, TranslationCacheEntry>>({});
   const [isTranslating, setIsTranslating] = useState(false);
   const [translatingCount, setTranslatingCount] = useState(0);
@@ -154,28 +154,19 @@ export default function HomePage() {
     setTimeout(() => setToast(null), 4200);
   };
 
-  // Toggle Theme
-  const toggleTheme = () => {
-    const nextDark = !isDark;
-    setIsDark(nextDark);
-    if (nextDark) {
-      document.documentElement.classList.add('dark');
-      localStorage.setItem('theme', 'dark');
-    } else {
-      document.documentElement.classList.remove('dark');
-      localStorage.setItem('theme', 'light');
-    }
-  };
-
+  // Close open modals with Escape key
   useEffect(() => {
-    const savedTheme = localStorage.getItem('theme');
-    if (savedTheme === 'light') {
-      setIsDark(false);
-      document.documentElement.classList.remove('dark');
-    } else {
-      setIsDark(true);
-      document.documentElement.classList.add('dark');
-    }
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPreviewAgent(null);
+        setShowNeonModal(false);
+        setShowMcpModal(false);
+        setShowAntigravityGuide(false);
+        setMobileMenuOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
   const readFromStorage = (): AgentMd[] => {
@@ -240,7 +231,7 @@ export default function HomePage() {
               ? `Conectado ao Neon (${data.dbMeta?.databaseName || 'neondb'}).`
               : data.dbError
               ? 'Falha ao consultar o Neon PostgreSQL.'
-              : 'DATABASE_URL ainda nao configurada neste ambiente.'),
+              : 'DATABASE_URL ainda não configurada neste ambiente.'),
           error: data.dbError ?? prev?.error,
         }));
       }
@@ -248,7 +239,6 @@ export default function HomePage() {
       let serverList: AgentMd[] = Array.isArray(data.agents) ? data.agents : [];
 
       if (connected) {
-        // Auto-sync any agents previously saved in localStorage ('Cache Local') into Neon
         const serverNames = new Set(serverList.map((a) => a.name));
         const unsyncedLocal = cachedLocal.filter(
           (localAg) =>
@@ -271,7 +261,7 @@ export default function HomePage() {
               if (Array.isArray(syncData.agents) && syncData.agents.length > 0) {
                 serverList = [...syncData.agents, ...serverList];
                 showToast(
-                  `${syncData.agents.length} agente(s) locais sincronizados com a tabela 'agents' na Neon.`
+                  `${syncData.agents.length} agente(s) locais sincronizados com a tabela 'agents' no Neon.`
                 );
               }
             }
@@ -283,7 +273,6 @@ export default function HomePage() {
         setAgents(serverList);
         saveToStorage(serverList);
       } else {
-        // When Neon is not connected (e.g. serverless fallback), merge server files + cached localStorage agents
         const mergedMap = new Map<string, AgentMd>();
         for (const item of serverList) {
           mergedMap.set(item.name, { ...item, database: 'Cache Local' });
@@ -322,7 +311,7 @@ export default function HomePage() {
     checkNeonStatus(false);
   }, [fetchAgents, checkNeonStatus]);
 
-  // Traduz automaticamente títulos e descrições em inglês para pt-BR real e guarda em cache local
+  // Tradução automática de títulos/descrições em inglês para pt-BR com cache local
   useEffect(() => {
     if (agents.length === 0) return;
 
@@ -426,7 +415,7 @@ export default function HomePage() {
           return prev;
         });
       } catch {
-        // Silencioso: mantém o resumo simples em pt-BR como fallback
+        // Silencioso: mantém fallback pt-BR
       } finally {
         if (!cancelled) {
           setIsTranslating(false);
@@ -487,7 +476,7 @@ export default function HomePage() {
     [agents, dbConnected, isEnriching]
   );
 
-  // Enriquece automaticamente em segundo plano cards sem criador ou com texto genérico/stub
+  // Enriquecimento automático em segundo plano para cards sem autor ou com texto genérico
   useEffect(() => {
     if (loading || agents.length === 0 || autoEnrichedRef.current) return;
     const needsAny = agents.some((a) => {
@@ -516,7 +505,7 @@ export default function HomePage() {
         showToast(
           status?.error
             ? `Erro no Neon: ${status.error}`
-            : 'Configure a variavel DATABASE_URL na Vercel e faca Redeploy primeiro.'
+            : 'Configure a variável DATABASE_URL na Vercel e faça Redeploy primeiro.'
         );
         return;
       }
@@ -536,7 +525,7 @@ export default function HomePage() {
 
       await fetchAgents();
       await checkNeonStatus(false);
-      showToast('Tabela verificada e catalogo sincronizado com sucesso no Neon PostgreSQL.');
+      showToast('Tabela verificada e catálogo sincronizado com sucesso no Neon PostgreSQL.');
     } catch {
       showToast('Falha de rede ao sincronizar com o banco Neon.');
     } finally {
@@ -559,10 +548,13 @@ export default function HomePage() {
       const text = (event.target?.result as string) || '';
       setUploadContent(text);
 
-      // Se o arquivo se chamar SKILL.md / README.md / AGENTS.md, extrai o nome real do frontmatter ou título
       const fmNameMatch = text.match(/^---\r?\n[\s\S]*?^name:\s*["']?([a-zA-Z0-9_.-]+)["']?/im);
-      const fmAuthorMatch = text.match(/^---\r?\n[\s\S]*?^(?:author|creator|created_by):\s*["']?(.+?)["']?\s*$/im);
-      const fmRepoMatch = text.match(/^---\r?\n[\s\S]*?^(?:repository|homepage|url):\s*["']?(https?:\/\/\S+?)["']?\s*$/im);
+      const fmAuthorMatch = text.match(
+        /^---\r?\n[\s\S]*?^(?:author|creator|created_by):\s*["']?(.+?)["']?\s*$/im
+      );
+      const fmRepoMatch = text.match(
+        /^---\r?\n[\s\S]*?^(?:repository|homepage|url):\s*["']?(https?:\/\/\S+?)["']?\s*$/im
+      );
       const h1Match = text.match(/^#\s+([^\n]+)/m);
 
       let resolvedSlug = rawBaseName;
@@ -600,7 +592,7 @@ export default function HomePage() {
   const handleSaveManual = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!uploadName.trim() || !uploadContent.trim()) {
-      showToast('Preencha o identificador e o conteudo markdown do agente.');
+      showToast('Preencha o identificador e o conteúdo Markdown do agente.');
       return;
     }
 
@@ -650,9 +642,11 @@ export default function HomePage() {
             type: 'warning',
             message:
               data.warning ||
-              'Salvo em Cache Local: adicione DATABASE_URL na Vercel e faca Redeploy para gravar na tabela da Neon.',
+              'Salvo em Cache Local: adicione DATABASE_URL na Vercel e faça Redeploy para gravar na tabela do Neon.',
           });
-          showToast(`Agente '${cleanName}.md' salvo localmente (conecte o Neon para persistir na nuvem).`);
+          showToast(
+            `Agente '${cleanName}.md' salvo localmente (conecte o Neon para persistir na nuvem).`
+          );
         }
       } else {
         const errorMsg = data.error || 'Falha ao registrar agente no servidor.';
@@ -666,9 +660,9 @@ export default function HomePage() {
     } catch {
       setUploadStatus({
         type: 'error',
-        message: 'Erro de conexao com o servidor ao salvar agente.',
+        message: 'Erro de conexão com o servidor ao salvar agente.',
       });
-      showToast('Erro de conexao ao salvar.');
+      showToast('Erro de conexão ao salvar.');
     } finally {
       setIsSavingManual(false);
     }
@@ -699,7 +693,7 @@ export default function HomePage() {
           fileName: `${data.name}.md`,
           title: data.title,
           category: data.category || (githubCategory === 'auto' ? undefined : githubCategory),
-          whatItDoes: 'Agente importado do GitHub com licenca auditada.',
+          whatItDoes: 'Agente importado do GitHub com licença auditada.',
           whenToUse: 'Invoque no chat para executar tarefas desta especialidade.',
           tags: ['GitHub', data.license],
           content: data.content,
@@ -727,20 +721,20 @@ export default function HomePage() {
             type: 'warning',
             message:
               data.warning ||
-              `Licenca ${data.license} aprovada, mas salvo em Cache Local (configure DATABASE_URL na Vercel e faca Redeploy).`,
+              `Licença ${data.license} aprovada, mas salvo em Cache Local (configure DATABASE_URL na Vercel e faça Redeploy).`,
           });
           showToast(`Agente '${data.name}.md' salvo localmente.`);
         }
       } else {
         setGithubStatus({
           type: 'error',
-          message: data.error || 'Falha ao auditar e importar repositorio.',
+          message: data.error || 'Falha ao auditar e importar repositório.',
         });
       }
     } catch {
       setGithubStatus({
         type: 'error',
-        message: 'Falha na conexao com o servico de importacao.',
+        message: 'Falha na conexão com o serviço de importação.',
       });
     } finally {
       setIsImporting(false);
@@ -771,7 +765,6 @@ export default function HomePage() {
     const catMeta = getCategoryMeta(newCategory);
     const prevAgents = [...agents];
 
-    // Atualização otimista imediata na UI
     const updated = agents.map((a) =>
       a.name === name ? { ...a, category: newCategory } : a
     );
@@ -824,14 +817,12 @@ export default function HomePage() {
     const prevCache = { ...translationCache };
     setIsSavingTitle(true);
 
-    // Atualização otimista imediata na UI (title + originalTitle)
     const updated = agents.map((a) =>
       a.name === name ? { ...a, title: cleanTitle, originalTitle: cleanTitle } : a
     );
     setAgents(updated);
     saveToStorage(updated);
 
-    // Remove eventual título antigo salvo no cache de tradução local
     setTranslationCache((prev) => {
       if (!prev[name]) return prev;
       const next = { ...prev };
@@ -948,7 +939,7 @@ export default function HomePage() {
   const copyToClipboard = (text: string, id: string) => {
     navigator.clipboard.writeText(text);
     setCopiedId(id);
-    showToast(`Copiado para a area de transferencia.`);
+    showToast('Copiado para a área de transferência.');
     setTimeout(() => setCopiedId(null), 2500);
   };
 
@@ -962,6 +953,7 @@ export default function HomePage() {
     URL.revokeObjectURL(url);
   };
 
+  // Paleta Frosted Orbital Glass por Categoria (alta legibilidade no modo claro + distinção clara)
   const getCategoryMeta = (catId?: string) => {
     const clean = (catId || 'general').toLowerCase();
     switch (clean) {
@@ -969,105 +961,108 @@ export default function HomePage() {
         return {
           id: 'design',
           label: 'Design & UI/UX',
+          shortLabel: 'Design',
           accent: 'cyan' as const,
-          badgeClass: 'bg-cyan-500/25 text-cyan-900 dark:text-cyan-100 border-cyan-500/55',
-          cardClass:
-            'bg-gradient-to-br from-cyan-100 via-cyan-50/95 to-sky-100/90 dark:from-cyan-900/65 dark:via-cyan-950/75 dark:to-slate-950/95 border-cyan-400/80 dark:border-cyan-400/60 shadow-[0_14px_32px_-14px_rgba(6,182,212,0.35)] hover:border-cyan-500 dark:hover:border-cyan-300 hover:shadow-[0_22px_44px_-12px_rgba(6,182,212,0.5)]',
-          topBarClass: 'bg-gradient-to-r from-cyan-400 via-sky-500 to-cyan-500',
-          iconWrapClass: 'bg-cyan-500/25 dark:bg-cyan-500/30 border-cyan-500/60 dark:border-cyan-400/60',
-          accentTextClass: 'text-cyan-800 dark:text-cyan-300',
-          icon: <Palette className="w-3.5 h-3.5 text-cyan-700 dark:text-cyan-300 shrink-0" strokeWidth={2} />,
-          largeIcon: <Palette className="w-5 h-5 text-cyan-700 dark:text-cyan-300" strokeWidth={2} />,
+          badgeClass: 'bg-sky-500/14 text-[#0369A1] border-sky-400/50',
+          borderTint: 'border-sky-300/80 hover:border-sky-400',
+          auroraColor: 'rgba(0, 210, 255, 0.22)',
+          topBarClass: 'bg-gradient-to-r from-[#0F2B7B] via-[#0284C7] to-[#00D2FF]',
+          iconGrad: 'linear-gradient(135deg, #0369A1 0%, #0284C7 55%, #22D3EE 100%)',
+          accentTextClass: 'text-[#0369A1]',
+          icon: <Palette className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />,
+          largeIcon: <Palette className="w-5 h-5 text-white shrink-0" strokeWidth={2.2} />,
         };
       case 'development':
         return {
           id: 'development',
           label: 'Desenvolvimento',
+          shortLabel: 'Dev',
           accent: 'emerald' as const,
-          badgeClass: 'bg-emerald-500/25 text-emerald-900 dark:text-emerald-100 border-emerald-500/55',
-          cardClass:
-            'bg-gradient-to-br from-emerald-100 via-emerald-50/95 to-teal-100/90 dark:from-emerald-900/65 dark:via-emerald-950/75 dark:to-slate-950/95 border-emerald-400/80 dark:border-emerald-400/60 shadow-[0_14px_32px_-14px_rgba(16,185,129,0.35)] hover:border-emerald-500 dark:hover:border-emerald-300 hover:shadow-[0_22px_44px_-12px_rgba(16,185,129,0.5)]',
-          topBarClass: 'bg-gradient-to-r from-emerald-400 via-teal-500 to-emerald-500',
-          iconWrapClass: 'bg-emerald-500/25 dark:bg-emerald-500/30 border-emerald-500/60 dark:border-emerald-400/60',
-          accentTextClass: 'text-emerald-800 dark:text-emerald-300',
-          icon: <Code2 className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-300 shrink-0" strokeWidth={2} />,
-          largeIcon: <Code2 className="w-5 h-5 text-emerald-700 dark:text-emerald-300" strokeWidth={2} />,
+          badgeClass: 'bg-teal-500/14 text-[#0F766E] border-teal-400/50',
+          borderTint: 'border-teal-300/80 hover:border-teal-400',
+          auroraColor: 'rgba(45, 212, 191, 0.24)',
+          topBarClass: 'bg-gradient-to-r from-[#064E3B] via-[#0F766E] to-[#2DD4BF]',
+          iconGrad: 'linear-gradient(135deg, #0F766E 0%, #0D9488 55%, #2DD4BF 100%)',
+          accentTextClass: 'text-[#0F766E]',
+          icon: <Code2 className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />,
+          largeIcon: <Code2 className="w-5 h-5 text-white shrink-0" strokeWidth={2.2} />,
         };
       case 'architecture':
         return {
           id: 'architecture',
           label: 'Arquitetura & Cloud',
+          shortLabel: 'Cloud',
           accent: 'violet' as const,
-          badgeClass: 'bg-violet-500/25 text-violet-900 dark:text-violet-100 border-violet-500/55',
-          cardClass:
-            'bg-gradient-to-br from-violet-100 via-violet-50/95 to-purple-100/90 dark:from-violet-900/65 dark:via-violet-950/75 dark:to-slate-950/95 border-violet-400/80 dark:border-violet-400/60 shadow-[0_14px_32px_-14px_rgba(139,92,246,0.35)] hover:border-violet-500 dark:hover:border-violet-300 hover:shadow-[0_22px_44px_-12px_rgba(139,92,246,0.5)]',
-          topBarClass: 'bg-gradient-to-r from-violet-500 via-purple-500 to-violet-600',
-          iconWrapClass: 'bg-violet-500/25 dark:bg-violet-500/30 border-violet-500/60 dark:border-violet-400/60',
-          accentTextClass: 'text-violet-800 dark:text-violet-300',
-          icon: <Cloud className="w-3.5 h-3.5 text-violet-700 dark:text-violet-300 shrink-0" strokeWidth={2} />,
-          largeIcon: <Cloud className="w-5 h-5 text-violet-700 dark:text-violet-300" strokeWidth={2} />,
+          badgeClass: 'bg-violet-500/14 text-[#5B21B6] border-violet-400/50',
+          borderTint: 'border-violet-300/80 hover:border-violet-400',
+          auroraColor: 'rgba(129, 140, 248, 0.24)',
+          topBarClass: 'bg-gradient-to-r from-[#3730A3] via-[#6D28D9] to-[#A855F7]',
+          iconGrad: 'linear-gradient(135deg, #4C1D95 0%, #6D28D9 55%, #A855F7 100%)',
+          accentTextClass: 'text-[#5B21B6]',
+          icon: <Cloud className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />,
+          largeIcon: <Cloud className="w-5 h-5 text-white shrink-0" strokeWidth={2.2} />,
         };
       case 'security':
         return {
           id: 'security',
           label: 'Segurança & Review',
+          shortLabel: 'Segurança',
           accent: 'rose' as const,
-          badgeClass: 'bg-rose-500/25 text-rose-900 dark:text-rose-100 border-rose-500/55',
-          cardClass:
-            'bg-gradient-to-br from-rose-100 via-rose-50/95 to-pink-100/90 dark:from-rose-900/65 dark:via-rose-950/75 dark:to-slate-950/95 border-rose-400/80 dark:border-rose-400/60 shadow-[0_14px_32px_-14px_rgba(244,63,94,0.35)] hover:border-rose-500 dark:hover:border-rose-300 hover:shadow-[0_22px_44px_-12px_rgba(244,63,94,0.5)]',
-          topBarClass: 'bg-gradient-to-r from-rose-500 via-pink-500 to-red-500',
-          iconWrapClass: 'bg-rose-500/25 dark:bg-rose-500/30 border-rose-500/60 dark:border-rose-400/60',
-          accentTextClass: 'text-rose-800 dark:text-rose-300',
-          icon: <ShieldCheck className="w-3.5 h-3.5 text-rose-700 dark:text-rose-300 shrink-0" strokeWidth={2} />,
-          largeIcon: <ShieldCheck className="w-5 h-5 text-rose-700 dark:text-rose-300" strokeWidth={2} />,
+          badgeClass: 'bg-rose-500/12 text-[#9F1239] border-rose-400/45',
+          borderTint: 'border-rose-300/80 hover:border-rose-400',
+          auroraColor: 'rgba(244, 63, 94, 0.20)',
+          topBarClass: 'bg-gradient-to-r from-[#881337] via-[#E11D48] to-[#FB7185]',
+          iconGrad: 'linear-gradient(135deg, #9F1239 0%, #E11D48 55%, #FB7185 100%)',
+          accentTextClass: 'text-[#9F1239]',
+          icon: <ShieldCheck className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />,
+          largeIcon: <ShieldCheck className="w-5 h-5 text-white shrink-0" strokeWidth={2.2} />,
         };
       case 'data':
         return {
           id: 'data',
           label: 'Dados & IA / ML',
+          shortLabel: 'Dados & IA',
           accent: 'amber' as const,
-          badgeClass: 'bg-amber-500/25 text-amber-950 dark:text-amber-100 border-amber-500/55',
-          cardClass:
-            'bg-gradient-to-br from-amber-100 via-amber-50/95 to-orange-100/90 dark:from-amber-900/60 dark:via-amber-950/70 dark:to-slate-950/95 border-amber-400/85 dark:border-amber-400/60 shadow-[0_14px_32px_-14px_rgba(245,158,11,0.35)] hover:border-amber-500 dark:hover:border-amber-300 hover:shadow-[0_22px_44px_-12px_rgba(245,158,11,0.5)]',
-          topBarClass: 'bg-gradient-to-r from-amber-400 via-orange-500 to-yellow-500',
-          iconWrapClass: 'bg-amber-500/25 dark:bg-amber-500/30 border-amber-500/60 dark:border-amber-400/60',
-          accentTextClass: 'text-amber-800 dark:text-amber-300',
-          icon: <Sparkles className="w-3.5 h-3.5 text-amber-700 dark:text-amber-300 shrink-0" strokeWidth={2} />,
-          largeIcon: <Sparkles className="w-5 h-5 text-amber-700 dark:text-amber-300" strokeWidth={2} />,
+          badgeClass: 'bg-amber-500/14 text-[#92400E] border-amber-400/50',
+          borderTint: 'border-amber-300/80 hover:border-amber-400',
+          auroraColor: 'rgba(245, 158, 11, 0.22)',
+          topBarClass: 'bg-gradient-to-r from-[#78350F] via-[#D97706] to-[#F59E0B]',
+          iconGrad: 'linear-gradient(135deg, #B45309 0%, #D97706 55%, #F59E0B 100%)',
+          accentTextClass: 'text-[#B45309]',
+          icon: <Sparkles className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />,
+          largeIcon: <Sparkles className="w-5 h-5 text-white shrink-0" strokeWidth={2.2} />,
         };
       case 'orchestration':
         return {
           id: 'orchestration',
           label: 'Orquestração & MCP',
-          accent: 'indigo' as const,
-          badgeClass: 'bg-indigo-500/25 text-indigo-900 dark:text-indigo-100 border-indigo-500/55',
-          cardClass:
-            'bg-gradient-to-br from-indigo-100 via-indigo-50/95 to-blue-100/90 dark:from-indigo-900/70 dark:via-indigo-950/80 dark:to-slate-950/95 border-indigo-400/80 dark:border-indigo-400/60 shadow-[0_14px_32px_-14px_rgba(99,102,241,0.38)] hover:border-indigo-500 dark:hover:border-indigo-300 hover:shadow-[0_22px_44px_-12px_rgba(99,102,241,0.52)]',
-          topBarClass: 'bg-gradient-to-r from-indigo-500 via-blue-500 to-indigo-600',
-          iconWrapClass: 'bg-indigo-500/25 dark:bg-indigo-500/30 border-indigo-500/60 dark:border-indigo-400/60',
-          accentTextClass: 'text-indigo-800 dark:text-indigo-300',
-          icon: <Layers className="w-3.5 h-3.5 text-indigo-700 dark:text-indigo-300 shrink-0" strokeWidth={2} />,
-          largeIcon: <Layers className="w-5 h-5 text-indigo-700 dark:text-indigo-300" strokeWidth={2} />,
+          shortLabel: 'MCP',
+          accent: 'navy' as const,
+          badgeClass: 'bg-blue-600/12 text-[#0A2463] border-blue-400/45',
+          borderTint: 'border-blue-300/80 hover:border-blue-400',
+          auroraColor: 'rgba(37, 99, 235, 0.22)',
+          topBarClass: 'bg-gradient-to-r from-[#07163E] via-[#0F2B7B] to-[#2563EB]',
+          iconGrad: 'linear-gradient(135deg, #07163E 0%, #0F2B7B 55%, #2563EB 100%)',
+          accentTextClass: 'text-[#0A2463]',
+          icon: <Layers className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />,
+          largeIcon: <Layers className="w-5 h-5 text-white shrink-0" strokeWidth={2.2} />,
         };
       default:
         return {
           id: 'general',
           label: 'Geral',
+          shortLabel: 'Geral',
           accent: 'slate' as const,
-          badgeClass: 'bg-slate-500/20 text-slate-800 dark:text-slate-100 border-slate-500/45',
-          cardClass:
-            'bg-gradient-to-br from-slate-200/90 via-slate-100/90 to-slate-200/80 dark:from-slate-800/80 dark:via-slate-900/90 dark:to-slate-950/95 border-slate-400/75 dark:border-slate-600/80 shadow-[0_14px_32px_-14px_rgba(100,116,139,0.28)] hover:border-slate-500 dark:hover:border-slate-400 hover:shadow-[0_22px_44px_-12px_rgba(100,116,139,0.38)]',
-          topBarClass: 'bg-gradient-to-r from-slate-400 via-slate-500 to-slate-600',
-          iconWrapClass: 'bg-slate-500/20 dark:bg-slate-700/60 border-slate-400/60 dark:border-slate-500/60',
-          accentTextClass: 'text-slate-700 dark:text-slate-300',
-          icon: <Bot className="w-3.5 h-3.5 text-slate-700 dark:text-slate-300 shrink-0" strokeWidth={2} />,
-          largeIcon: <Bot className="w-5 h-5 text-slate-700 dark:text-slate-300" strokeWidth={2} />,
+          badgeClass: 'bg-slate-500/12 text-[#334155] border-slate-400/45',
+          borderTint: 'border-slate-300/80 hover:border-slate-400',
+          auroraColor: 'rgba(100, 116, 139, 0.16)',
+          topBarClass: 'bg-gradient-to-r from-[#1E293B] via-[#475569] to-[#64748B]',
+          iconGrad: 'linear-gradient(135deg, #1E293B 0%, #475569 55%, #64748B 100%)',
+          accentTextClass: 'text-[#4B5D82]',
+          icon: <Bot className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />,
+          largeIcon: <Bot className="w-5 h-5 text-white shrink-0" strokeWidth={2.2} />,
         };
     }
-  };
-
-  const getAgentIcon = (name: string, category?: string) => {
-    return getCategoryMeta(category).largeIcon;
   };
 
   const getAgentOriginalFields = (agent: AgentMd) => {
@@ -1107,14 +1102,10 @@ export default function HomePage() {
         !/ajuda rápida nesta especialidade|auxílio especializado nesta área/i.test(agent.whenToUsePt)
     );
 
-    const resolvedAuthor =
-      curated?.author || agent.author || null;
-    const resolvedAuthorUrl =
-      curated?.authorUrl || agent.authorUrl || agent.sourceUrl || null;
-    const resolvedSourceUrl =
-      agent.sourceUrl || curated?.sourceUrl || null;
-    const resolvedLicense =
-      agent.license || curated?.license || null;
+    const resolvedAuthor = curated?.author || agent.author || null;
+    const resolvedAuthorUrl = curated?.authorUrl || agent.authorUrl || agent.sourceUrl || null;
+    const resolvedSourceUrl = agent.sourceUrl || curated?.sourceUrl || null;
+    const resolvedLicense = agent.license || curated?.license || null;
 
     return {
       ...agent,
@@ -1189,508 +1180,843 @@ export default function HomePage() {
   const hasDbError = Boolean(dbDetails?.configured && !dbConnected);
   const localOnlyCount = agents.filter((a) => a.database !== 'Neon PostgreSQL').length;
 
+  const neonStatusPillClass = dbConnected
+    ? 'glossy-pill-emerald'
+    : hasDbError
+    ? 'glossy-pill-red'
+    : 'glossy-pill-amber';
+
+  const neonStatusLabel = dbConnected
+    ? `Neon: ${dbDetails?.databaseName || 'neondb'}`
+    : hasDbError
+    ? 'Neon: Erro'
+    : 'Configurar Neon';
+
   return (
-    <div className="min-h-screen antialiased p-4 sm:p-6 lg:p-10 pb-32 transition-colors duration-300">
-      {/* TOAST */}
+    <div className="min-h-screen flex flex-col">
+      {/* TOAST EXECUTIVO */}
       {toast && (
-        <div className="fixed top-6 right-6 z-50 max-w-md bg-slate-900 dark:bg-slate-800 text-white px-5 py-3.5 rounded-2xl shadow-2xl text-xs font-heading font-bold flex items-center gap-2.5 border border-cyan-500/40">
-          <Sparkles className="w-4 h-4 text-cyan-400 shrink-0" strokeWidth={2} />
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed top-20 right-4 sm:right-6 z-50 max-w-md glass-navy text-white px-4 py-3 rounded-2xl text-xs font-heading font-bold flex items-center gap-2.5"
+        >
+          <Sparkles className="w-4 h-4 text-[#00D2FF] shrink-0" strokeWidth={2.2} />
           <span className="leading-snug">{toast}</span>
         </div>
       )}
 
-      <div className="max-w-7xl mx-auto space-y-10">
-        {/* TOP NAVIGATION */}
-        <nav className="flex flex-col sm:flex-row items-start sm:items-center justify-between pb-6 border-b border-slate-200 dark:border-slate-800/80 gap-4">
-          <div className="flex items-center gap-3.5">
-            <div className="w-11 h-11 rounded-2xl bg-gradient-to-tr from-cyan-600 via-sky-500 to-indigo-600 flex items-center justify-center text-white shadow-lg shadow-cyan-500/25">
-              <Layers className="w-6 h-6 stroke-[2.2]" />
+      {/* HEADER TRANSLÚCIDO FIXO (AppHeader DesignerOrbital) */}
+      <header className="glass-panel sticky top-0 z-40">
+        <div className="max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-2">
+          {/* Logotipo & Marca */}
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-[#0F2B7B] via-[#2563EB] to-[#00D2FF] text-white shadow-[0_10px_22px_-6px_rgba(15,43,123,0.5)] ring-2 ring-white/80 flex items-center justify-center shrink-0">
+              <Layers className="w-5 h-5" strokeWidth={2.2} />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="font-heading font-black text-xl tracking-tight text-slate-900 dark:text-white">
-                  Antigravity Hub
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="font-heading font-extrabold text-sm sm:text-lg tracking-tight text-[#081940] whitespace-nowrap">
+                  Antigravity <span className="text-[#2563EB]">Hub</span>
                 </span>
-                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-heading font-black uppercase tracking-wider bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 border border-cyan-500/20">
-                  Akiom Architecture
+                <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border shrink-0 backdrop-blur-md bg-blue-600/10 text-[#1D4ED8] border-blue-500/25 whitespace-nowrap">
+                  Orbital MCP
                 </span>
               </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">
-                Maestro de Agentes & Engenharia Visual
+              <p className="text-[11px] font-semibold text-[#52658B] truncate hidden sm:block">
+                Orquestrador de Agentes Markdown & Neon PostgreSQL
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
-            {/* Database Badge Button (3 Real-Time States) */}
-            {dbConnected ? (
-              <button
-                onClick={() => setShowNeonModal(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-heading font-bold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/25 hover:bg-emerald-500/20 transition-colors cursor-pointer"
-                title="Neon PostgreSQL conectado. Clique para inspecionar tabela e registros."
-              >
-                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                <Database className="w-3.5 h-3.5" strokeWidth={2} />
-                Neon: {dbDetails?.databaseName || 'agents_mpg'} (Ativo)
-              </button>
-            ) : hasDbError ? (
-              <button
-                onClick={() => setShowNeonModal(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-heading font-bold bg-red-500/10 text-red-600 dark:text-red-400 border border-red-500/30 hover:bg-red-500/20 transition-colors cursor-pointer"
-                title="Variavel encontrada, mas falha ao conectar no Neon. Clique para diagnosticar."
-              >
-                <AlertTriangle className="w-3.5 h-3.5" strokeWidth={2} />
-                Neon: Erro de Conexao (Diagnosticar)
-              </button>
-            ) : (
-              <button
-                onClick={() => setShowNeonModal(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-heading font-bold bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/25 hover:bg-amber-500/20 transition-colors cursor-pointer"
-                title="Clique para conectar sua DATABASE_URL do Neon na Vercel"
-              >
-                <Database className="w-3.5 h-3.5" strokeWidth={2} />
-                Neon: Configurar Conexao
-              </button>
-            )}
-
-            {/* MCP Server Button */}
+          {/* Ações Desktop (100% em 1 linha, altura uniforme h-10) */}
+          <div className="hidden lg:flex items-center gap-2 shrink-0">
             <button
+              type="button"
+              onClick={() => setShowNeonModal(true)}
+              className={`glossy-pill ${neonStatusPillClass} h-10 px-3.5 text-xs gap-1.5`}
+              title="Status e diagnóstico em tempo real do Neon PostgreSQL"
+            >
+              <Database className="w-3.5 h-3.5 shrink-0 relative z-10" strokeWidth={2.2} />
+              <span className="relative z-10 whitespace-nowrap">{neonStatusLabel}</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setShowMcpModal(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-heading font-bold bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/25 hover:bg-indigo-500/20 transition-colors cursor-pointer"
+              className="glossy-pill glossy-pill-violet h-10 px-3.5 text-xs gap-1.5"
+              title="Conectar ao Antigravity via protocolo MCP"
             >
-              <Cpu className="w-3.5 h-3.5" strokeWidth={2} />
-              Conectar via MCP
+              <Cpu className="w-3.5 h-3.5 shrink-0 relative z-10" strokeWidth={2.2} />
+              <span className="relative z-10 whitespace-nowrap">Conectar MCP</span>
             </button>
 
-            {/* License Shield Badge */}
-            <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-heading font-bold bg-cyan-500/10 text-cyan-700 dark:text-cyan-300 border border-cyan-500/25">
-              <ShieldCheck className="w-3.5 h-3.5" strokeWidth={2} />
-              0% Risco Legal: MIT & Apache-2.0
-            </div>
-
-            {/* Theme Toggle Button */}
             <button
-              onClick={toggleTheme}
-              className="p-2.5 rounded-full bg-slate-100 dark:bg-slate-900 border border-slate-300 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-cyan-500 transition-colors cursor-pointer"
-              title="Alternar Modo Claro / Escuro"
+              type="button"
+              onClick={() => setShowAntigravityGuide(true)}
+              className="glossy-pill glossy-pill-white h-10 px-3.5 text-xs gap-1.5"
+              title="Auditoria estrita: apenas licenças permissivas MIT e Apache-2.0"
             >
-              {isDark ? (
-                <Sun className="w-4 h-4 text-amber-400" strokeWidth={2} />
-              ) : (
-                <Moon className="w-4 h-4 text-indigo-600" strokeWidth={2} />
-              )}
+              <ShieldCheck className="w-3.5 h-3.5 text-[#0F766E] shrink-0 relative z-10" strokeWidth={2.2} />
+              <span className="relative z-10 whitespace-nowrap">MIT &amp; Apache-2.0</span>
             </button>
 
-            {/* GitHub Link */}
             <a
               href="https://github.com/Mauthope/antigravity-hub"
               target="_blank"
               rel="noreferrer"
-              className="p-2.5 rounded-full bg-slate-100 dark:bg-slate-900 border border-slate-300 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-cyan-500 transition-colors"
-              title="Ver repositorio no GitHub"
+              className="glossy-pill glossy-pill-white h-10 px-3.5 text-xs gap-1.5"
+              title="Ver repositório oficial no GitHub"
             >
-              <ExternalLink className="w-4 h-4" strokeWidth={2} />
+              <ExternalLink className="w-3.5 h-3.5 text-[#2563EB] shrink-0 relative z-10" strokeWidth={2.2} />
+              <span className="relative z-10 whitespace-nowrap">GitHub</span>
             </a>
           </div>
-        </nav>
 
-        {/* LIVE DIAGNOSTIC BANNER WHEN NEON HAS AN ERROR OR UNSYNCED LOCAL AGENTS */}
+          {/* Botão Menu Mobile (< lg) */}
+          <div className="flex lg:hidden items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowMcpModal(true)}
+              className="glossy-pill glossy-pill-violet min-h-[44px] px-3 text-xs gap-1.5"
+              title="Conectar via MCP"
+            >
+              <Cpu className="w-4 h-4 shrink-0 relative z-10" strokeWidth={2.2} />
+              <span className="relative z-10 whitespace-nowrap">MCP</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen((prev) => !prev)}
+              aria-expanded={mobileMenuOpen}
+              aria-label="Abrir menu de navegação"
+              className="glossy-pill glossy-pill-white min-h-[44px] min-w-[44px] p-0"
+            >
+              {mobileMenuOpen ? (
+                <X className="w-5 h-5 text-[#081940] relative z-10" strokeWidth={2.2} />
+              ) : (
+                <Menu className="w-5 h-5 text-[#081940] relative z-10" strokeWidth={2.2} />
+              )}
+            </button>
+          </div>
+        </div>
+
+        {/* Mobile Drawer */}
+        {mobileMenuOpen && (
+          <div className="lg:hidden border-t border-slate-200 bg-white/95 backdrop-blur-xl px-4 py-4 space-y-2.5 shadow-lg">
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                setShowNeonModal(true);
+              }}
+              className={`glossy-pill ${neonStatusPillClass} w-full min-h-[44px] px-4 text-xs gap-2`}
+            >
+              <Database className="w-4 h-4 shrink-0 relative z-10" strokeWidth={2.2} />
+              <span className="relative z-10 whitespace-nowrap">{neonStatusLabel}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                setShowMcpModal(true);
+              }}
+              className="glossy-pill glossy-pill-violet w-full min-h-[44px] px-4 text-xs gap-2"
+            >
+              <Cpu className="w-4 h-4 shrink-0 relative z-10" strokeWidth={2.2} />
+              <span className="relative z-10 whitespace-nowrap">Conectar via MCP</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                setShowAntigravityGuide(true);
+              }}
+              className="glossy-pill glossy-pill-white w-full min-h-[44px] px-4 text-xs gap-2"
+            >
+              <ShieldCheck className="w-4 h-4 text-[#0F766E] shrink-0 relative z-10" strokeWidth={2.2} />
+              <span className="relative z-10 whitespace-nowrap">0% Risco: MIT &amp; Apache-2.0</span>
+            </button>
+
+            <a
+              href="https://github.com/Mauthope/antigravity-hub"
+              target="_blank"
+              rel="noreferrer"
+              onClick={() => setMobileMenuOpen(false)}
+              className="glossy-pill glossy-pill-white w-full min-h-[44px] px-4 text-xs gap-2"
+            >
+              <ExternalLink className="w-4 h-4 text-[#2563EB] shrink-0 relative z-10" strokeWidth={2.2} />
+              <span className="relative z-10 whitespace-nowrap">Repositório no GitHub</span>
+            </a>
+          </div>
+        )}
+      </header>
+
+      {/* CONTEÚDO PRINCIPAL */}
+      <main className="flex-1 w-full max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-8 py-5 sm:py-6 space-y-5 sm:space-y-6">
+        {/* ALERTAS DE DIAGNÓSTICO NEON */}
         {hasDbError && dbDetails?.error && (
-          <div className="p-4 rounded-2xl bg-red-500/10 border border-red-500/30 text-red-800 dark:text-red-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs">
-            <div className="flex items-start gap-3">
-              <AlertTriangle className="w-5 h-5 text-red-500 shrink-0 mt-0.5" strokeWidth={2} />
-              <div className="space-y-1">
-                <span className="font-heading font-bold text-sm block">
-                  Falha na Conexao com o Neon ({dbDetails.envVarName || 'DATABASE_URL'})
+          <div className="glass-panel p-4 border-rose-300 bg-rose-50/90 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-rose-900">
+            <div className="flex items-start gap-3 min-w-0">
+              <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" strokeWidth={2.2} />
+              <div className="space-y-0.5 min-w-0">
+                <span className="font-heading font-extrabold text-sm block text-rose-950">
+                  Falha na Conexão com o Neon ({dbDetails.envVarName || 'DATABASE_URL'})
                 </span>
-                <p className="font-mono text-[11px] opacity-90 break-all">{dbDetails.error}</p>
+                <p className="font-mono text-[11px] break-all text-rose-800">{dbDetails.error}</p>
               </div>
             </div>
             <button
+              type="button"
               onClick={() => setShowNeonModal(true)}
-              className="px-4 py-2 rounded-full bg-red-600 hover:bg-red-500 text-white font-heading font-bold text-xs shrink-0 transition-colors cursor-pointer"
+              className="glossy-pill glossy-pill-red h-10 px-4 text-xs shrink-0"
             >
-              Abrir Diagnostico
+              Abrir Diagnóstico
             </button>
           </div>
         )}
 
         {dbConnected === false && !hasDbError && localOnlyCount > 0 && (
-          <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-900 dark:text-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs">
-            <div className="flex items-start gap-3">
-              <HardDrive className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" strokeWidth={2} />
-              <div className="space-y-1">
-                <span className="font-heading font-bold text-sm block">
-                  {localOnlyCount} agente(s) estao apenas em Cache Local neste navegador
+          <div className="glass-panel p-4 border-amber-300 bg-amber-50/90 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-950">
+            <div className="flex items-start gap-3 min-w-0">
+              <HardDrive className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" strokeWidth={2.2} />
+              <div className="space-y-0.5 min-w-0">
+                <span className="font-heading font-extrabold text-sm block">
+                  {localOnlyCount} agente(s) estão apenas em Cache Local neste navegador
                 </span>
-                <p className="opacity-90">
-                  A tabela na Neon continua vazia porque nenhuma variavel <code className="font-mono font-bold">DATABASE_URL</code> ativa foi detectada no deploy da Vercel. Assim que conectar e fizer Redeploy, eles serao enviados automaticamente para a tabela <code className="font-mono font-bold">agents</code>.
+                <p className="text-amber-900 leading-snug">
+                  Configure a variável <code className="font-mono font-bold">DATABASE_URL</code> na Vercel e faça Redeploy para sincronizar automaticamente na tabela <code className="font-mono font-bold">agents</code> do Neon.
                 </p>
               </div>
             </div>
             <button
+              type="button"
               onClick={() => setShowNeonModal(true)}
-              className="px-4 py-2 rounded-full bg-amber-600 hover:bg-amber-500 text-white font-heading font-bold text-xs shrink-0 transition-colors cursor-pointer"
+              className="glossy-pill glossy-pill-amber h-10 px-4 text-xs shrink-0"
             >
-              Conectar Neon Agora
+              Conectar Neon
             </button>
           </div>
         )}
 
-        {/* HERO SECTION */}
-        <section className="space-y-3">
-          <h1 className="font-heading font-black text-3xl sm:text-4xl lg:text-5xl tracking-tight text-slate-900 dark:text-white">
-            Orquestrador de Agentes Markdown & Servidor MCP
-          </h1>
-          <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300 max-w-3xl leading-relaxed">
-            Centralize seus agentes em Markdown e acione-os nativamente dentro do Antigravity como ferramentas do protocolo MCP. Seus agentes salvos no Neon PostgreSQL ficam instantaneamente acessiveis na conversa.
-          </p>
+        {/* HERO SIGNATURE DEEP NAVY GLASS */}
+        <section className="glass-navy rounded-[26px] p-5 sm:p-6 lg:p-7 text-white relative overflow-hidden">
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute -right-14 -top-14 h-52 w-52 rounded-full bg-[#00D2FF]/20 blur-[60px]"
+          />
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute -bottom-16 left-1/3 h-44 w-64 rounded-full bg-[#2DD4BF]/15 blur-[64px]"
+          />
+
+          <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+            <div className="space-y-2 min-w-0 max-w-3xl">
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/12 border border-sky-300/30 text-[11px] font-bold uppercase tracking-[0.11em] text-sky-200 whitespace-nowrap">
+                <Globe className="w-3.5 h-3.5 text-[#00D2FF] shrink-0" strokeWidth={2.2} />
+                <span>Endpoint MCP Remoto Ativo</span>
+              </div>
+              <h1 className="font-heading font-extrabold text-xl sm:text-2xl lg:text-3xl tracking-tight text-white leading-tight">
+                Orquestrador de Agentes Markdown &amp; Servidor MCP
+              </h1>
+              <p className="text-xs sm:text-sm text-sky-100/85 leading-relaxed">
+                Centralize seus agentes em Markdown, audite licenças permissivas MIT e Apache-2.0 e invoque cada especialista nativamente no Antigravity via Neon PostgreSQL.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setActiveTab('all')}
+                className={`glossy-pill h-10 px-4 text-xs gap-1.5 ${
+                  activeTab === 'all' ? 'glossy-pill-blue' : 'glossy-pill-white'
+                }`}
+              >
+                <Bot className="w-3.5 h-3.5 shrink-0 relative z-10" strokeWidth={2.2} />
+                <span className="relative z-10 whitespace-nowrap">Catálogo</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('upload')}
+                className={`glossy-pill h-10 px-4 text-xs gap-1.5 ${
+                  activeTab === 'upload' ? 'glossy-pill-violet' : 'glossy-pill-white'
+                }`}
+              >
+                <UploadCloud className="w-3.5 h-3.5 shrink-0 relative z-10" strokeWidth={2.2} />
+                <span className="relative z-10 whitespace-nowrap">Subir .md</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('github')}
+                className={`glossy-pill h-10 px-4 text-xs gap-1.5 ${
+                  activeTab === 'github' ? 'glossy-pill-emerald' : 'glossy-pill-white'
+                }`}
+              >
+                <GitPullRequest className="w-3.5 h-3.5 shrink-0 relative z-10" strokeWidth={2.2} />
+                <span className="relative z-10 whitespace-nowrap">Importar GitHub</span>
+              </button>
+            </div>
+          </div>
         </section>
 
-        {/* SQUIRCLE KPI METRICS CARDS */}
-        <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
-          <SquircleKpiCard
-            badgeNumber={1}
+        {/* FAIXA DE 4 KPIS EXECUTIVOS (MetricCard DesignerOrbital) */}
+        <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 sm:gap-5">
+          <MetricCard
             title="Agentes Prontos"
             value={agents.length}
             unit="ativos"
-            subtitle="Disponiveis no Hub"
+            pillText="Catálogo Ativo"
+            sentiment="positive"
+            subtitle="Disponíveis no Hub"
             icon={Bot}
-            color="blue"
+            accent="cyan"
+            onClick={() => {
+              setActiveTab('all');
+              setSelectedCategory('all');
+            }}
           />
-          <SquircleKpiCard
-            badgeNumber={2}
+          <MetricCard
             title="Categorias Ativas"
             value={activeCategoriesCount}
             unit="de 7"
-            subtitle="Taxonomia Especializada"
+            pillText="Taxonomia"
+            sentiment="neutral"
+            subtitle="Especialidades"
             icon={Layers}
-            color="cyan"
+            accent="violet"
+            onClick={() => setActiveTab('all')}
           />
-          <SquircleKpiCard
-            badgeNumber={3}
+          <MetricCard
             title="Banco Neon"
             value={dbConnected ? 'Conectado' : hasDbError ? 'Com Erro' : 'Cache Local'}
-            unit=""
+            pillText={dbConnected ? 'Online' : hasDbError ? 'Atenção' : 'Offline'}
+            sentiment={dbConnected ? 'positive' : hasDbError ? 'negative' : 'neutral'}
             subtitle={
               dbConnected
-                ? `Database: ${dbDetails?.databaseName || 'neondb'}`
-                : hasDbError
-                ? 'Clique no topo para corrigir'
-                : 'Adicione DATABASE_URL + Redeploy'
+                ? dbDetails?.databaseName || 'neondb'
+                : 'Clique para inspecionar'
             }
             icon={Database}
-            color="emerald"
+            accent={dbConnected ? 'emerald' : hasDbError ? 'rose' : 'amber'}
+            onClick={() => setShowNeonModal(true)}
           />
-          <SquircleKpiCard
-            badgeNumber={4}
+          <MetricCard
             title="Servidor MCP"
             value="Ativo"
             unit="JSON-RPC"
-            subtitle="Filtro por Categoria"
+            pillText="0% Risco Legal"
+            sentiment="positive"
+            subtitle="MIT / Apache-2.0"
             icon={Cpu}
-            color="amber"
+            accent="amber"
+            onClick={() => setShowMcpModal(true)}
           />
         </section>
 
-        {/* TACTILE PILL TABS PER DESIGNER AKIOM */}
-        <section className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-          <TactilePillTabs
-            tabs={[
-              {
-                id: 'all',
-                label: 'Catálogo Completo',
-                badge: agents.length,
-                accent: 'cyan',
-                icon: <Bot className="w-4 h-4" strokeWidth={2} />,
-              },
-              {
-                id: 'upload',
-                label: 'Subir Arquivo .md',
-                accent: 'violet',
-                icon: <UploadCloud className="w-4 h-4" strokeWidth={2} />,
-              },
-              {
-                id: 'github',
-                label: 'Salvar do GitHub (0% Risco)',
-                badge: 'MIT / Apache-2.0',
-                accent: 'emerald',
-                icon: <GitPullRequest className="w-4 h-4" strokeWidth={2} />,
-              },
-            ]}
-            activeId={activeTab}
-            onChange={(id) => setActiveTab(id as 'all' | 'upload' | 'github')}
-          />
-        </section>
+        {/* BARRA DE CONTROLE, BUSCA E CATEGORIAS (ZERO QUEBRA EM BOTÕES) */}
+        <section className="glass-panel p-4 sm:p-5 space-y-4">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <TactilePillTabs
+              layout="scroll"
+              tabs={[
+                {
+                  id: 'all',
+                  label: 'Catálogo Completo',
+                  badge: agents.length,
+                  accent: 'cyan',
+                  icon: <Bot className="w-3.5 h-3.5" strokeWidth={2.2} />,
+                },
+                {
+                  id: 'upload',
+                  label: 'Subir .md',
+                  accent: 'violet',
+                  icon: <UploadCloud className="w-3.5 h-3.5" strokeWidth={2.2} />,
+                },
+                {
+                  id: 'github',
+                  label: 'Importar GitHub',
+                  badge: 'MIT / Apache',
+                  accent: 'emerald',
+                  icon: <GitPullRequest className="w-3.5 h-3.5" strokeWidth={2.2} />,
+                },
+              ]}
+              activeId={activeTab}
+              onChange={(id) => setActiveTab(id as 'all' | 'upload' | 'github')}
+            />
 
-        {/* PRIMARY INTERACTION SURFACES (focused views for Upload & GitHub) */}
-        {activeTab !== 'all' && (
-          <section className="max-w-2xl mx-auto w-full">
-            {/* ACTION 1: SUBIR ARQUIVO .MD */}
-            {activeTab === 'upload' && (
-            <div className="glow-card p-6 sm:p-8 flex flex-col justify-between space-y-6">
-            <div className="space-y-2">
-              <div className="flex items-center gap-2.5 text-cyan-600 dark:text-cyan-400">
-                <UploadCloud className="w-5 h-5" strokeWidth={2.2} />
-                <h2 className="font-heading font-bold text-lg sm:text-xl text-slate-900 dark:text-white">
-                  Subir Agente (.md)
-                </h2>
-              </div>
-              <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                Carregue um arquivo <code className="font-mono text-cyan-600 dark:text-cyan-300 font-bold">.md</code> do seu computador ou escreva a instrucao abaixo:
-              </p>
-            </div>
-
-            <form onSubmit={handleSaveManual} className="space-y-4 text-xs">
-              <div>
-                <label className="block text-slate-700 dark:text-slate-300 mb-1.5 font-heading font-bold uppercase tracking-wider text-[11px]">
-                  Arquivo Markdown:
-                </label>
-                <input
-                  type="file"
-                  accept=".md,.markdown"
-                  onChange={handleFileUpload}
-                  className="w-full text-xs text-slate-600 dark:text-slate-400 file:mr-3 file:py-2.5 file:px-4 file:rounded-full file:border-0 file:text-xs file:font-heading file:font-bold file:bg-cyan-600 file:text-white hover:file:bg-cyan-500 cursor-pointer"
-                />
-              </div>
-
-              <div>
-                <label className="block text-slate-700 dark:text-slate-300 mb-1.5 font-heading font-bold uppercase tracking-wider text-[11px]">
-                  Identificador do Agente (sem espacos):
-                </label>
-                <input
-                  type="text"
-                  value={uploadName}
-                  onChange={(e) => setUploadName(e.target.value)}
-                  placeholder="ex: validador-arquitetural"
-                  className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/90 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-600 focus:outline-none focus:ring-2 focus:ring-cyan-500 font-mono text-xs"
-                  required
-                />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-slate-700 dark:text-slate-300 mb-1.5 font-heading font-bold uppercase tracking-wider text-[11px]">
-                    Criador / Autor (opcional):
-                  </label>
+            {activeTab === 'all' && (
+              <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 min-w-0">
+                <div className="relative flex-1 sm:w-72 lg:w-80 min-w-0">
+                  <Search
+                    className="w-4 h-4 text-[#4B5D82] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                    strokeWidth={2.2}
+                  />
                   <input
                     type="text"
-                    value={uploadAuthor}
-                    onChange={(e) => setUploadAuthor(e.target.value)}
-                    placeholder="ex: HeyGen, Vercel, Seu Nome"
-                    className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/90 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-600 focus:outline-none focus:ring-2 focus:ring-cyan-500 text-xs"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Buscar nome, criador ou comando..."
+                    className="glass-input w-full h-10 min-h-[44px] sm:min-h-[40px] pl-9 pr-9 rounded-full text-base md:text-sm text-[#081940] placeholder:text-[#52658B]/75 font-medium"
                   />
-                </div>
-                <div>
-                  <label className="block text-slate-700 dark:text-slate-300 mb-1.5 font-heading font-bold uppercase tracking-wider text-[11px]">
-                    URL do GitHub / Origem (opcional):
-                  </label>
-                  <input
-                    type="text"
-                    value={uploadSourceUrl}
-                    onChange={(e) => setUploadSourceUrl(e.target.value)}
-                    placeholder="https://github.com/dono/repo"
-                    className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/90 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-600 focus:outline-none focus:ring-2 focus:ring-cyan-500 text-xs"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-slate-700 dark:text-slate-300 mb-1.5 font-heading font-bold uppercase tracking-wider text-[11px] flex items-center justify-between">
-                  <span>Categoria de Atuacao:</span>
-                  <span className="text-[10px] text-cyan-600 dark:text-cyan-400 font-mono font-bold">
-                    {getCategoryMeta(uploadCategory).label}
-                  </span>
-                </label>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  {AGENT_CATEGORIES.map((cat) => {
-                    const isSel = uploadCategory === cat.id;
-                    const meta = getCategoryMeta(cat.id);
-                    return (
-                      <button
-                        key={cat.id}
-                        type="button"
-                        onClick={() => setUploadCategory(cat.id)}
-                        className={`px-2.5 py-2 rounded-xl text-[11px] font-heading font-bold flex items-center gap-1.5 border transition-all cursor-pointer ${
-                          isSel
-                            ? 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border-cyan-500 shadow-sm'
-                            : 'bg-slate-100/70 dark:bg-slate-900/70 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-800 hover:border-slate-300'
-                        }`}
-                      >
-                        {meta.icon}
-                        <span className="truncate">{cat.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-slate-700 dark:text-slate-300 mb-1.5 font-heading font-bold uppercase tracking-wider text-[11px]">
-                  Conteudo Markdown do Agente:
-                </label>
-                <textarea
-                  value={uploadContent}
-                  onChange={(e) => {
-                    setUploadContent(e.target.value);
-                    if (e.target.value.length > 30 && uploadCategory === 'general') {
-                      const detected = detectAgentCategory(uploadName, e.target.value);
-                      if (detected !== 'general') setUploadCategory(detected);
-                    }
-                  }}
-                  rows={4}
-                  placeholder="# Titulo do Agente&#10;&#10;## O Que Este Agente Faz&#10;Explique de forma simples o objetivo...&#10;&#10;## Quando Usar&#10;Indique o momento de chamar no chat..."
-                  className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-900/90 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-600 font-mono text-xs focus:outline-none focus:ring-2 focus:ring-cyan-500"
-                  required
-                />
-              </div>
-
-              {uploadStatus && (
-                <div
-                  className={`p-3.5 rounded-2xl border text-xs leading-relaxed ${
-                    uploadStatus.type === 'success'
-                      ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                      : uploadStatus.type === 'warning'
-                      ? 'border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-200'
-                      : 'border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-300'
-                  }`}
-                >
-                  {uploadStatus.message}
-                </div>
-              )}
-
-              <div className="pt-2">
-                <GlassCapsuleButton
-                  type="submit"
-                  variant="primary"
-                  size="md"
-                  isLoading={isSavingManual}
-                  icon={<FileText className="w-4 h-4" strokeWidth={2} />}
-                  className="w-full justify-center"
-                >
-                  {isSavingManual ? 'Gravando Agente...' : 'Salvar Agente (.md)'}
-                </GlassCapsuleButton>
-              </div>
-            </form>
-          </div>
-          )}
-
-          {/* ACTION 2: SALVAR DE REPOSITÓRIO GITHUB */}
-          {activeTab === 'github' && (
-            <div className="glow-card p-6 sm:p-8 flex flex-col justify-between space-y-6">
-              <div className="space-y-2">
-                <div className="flex items-center gap-2.5 text-emerald-600 dark:text-emerald-400">
-                  <GitPullRequest className="w-5 h-5" strokeWidth={2.2} />
-                  <h2 className="font-heading font-bold text-lg sm:text-xl text-slate-900 dark:text-white">
-                    Salvar de Repositorio GitHub
-                  </h2>
-                </div>
-                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                  Cole a URL de qualquer repositorio ou arquivo <code className="font-mono text-emerald-600 dark:text-emerald-400 font-bold">.md</code> no GitHub para auditar a licenca e gravar no Neon:
-                </p>
-              </div>
-
-              <form onSubmit={handleImportGithub} className="space-y-4 text-xs">
-                <div>
-                  <label className="block text-slate-700 dark:text-slate-300 mb-1.5 font-heading font-bold uppercase tracking-wider text-[11px]">
-                    URL do Repositorio GitHub:
-                  </label>
-                  <input
-                    type="text"
-                    value={githubUrl}
-                    onChange={(e) => setGithubUrl(e.target.value)}
-                    placeholder="https://github.com/usuario/meu-agente"
-                    className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/90 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-600 focus:outline-none focus:ring-2 focus:ring-emerald-500 text-xs"
-                    required
-                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery('')}
+                      aria-label="Limpar busca"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full flex items-center justify-center text-[#4B5D82] hover:text-[#081940] hover:bg-slate-200/70 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" strokeWidth={2.2} />
+                    </button>
+                  )}
                 </div>
 
-                <div>
-                  <label className="block text-slate-700 dark:text-slate-300 mb-1.5 font-heading font-bold uppercase tracking-wider text-[11px] flex items-center justify-between">
-                    <span>Categoria:</span>
-                    <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-mono font-bold">
-                      {githubCategory === 'auto' ? 'Detecção Automática' : getCategoryMeta(githubCategory).label}
-                    </span>
-                  </label>
-                  <select
-                    value={githubCategory}
-                    onChange={(e) => setGithubCategory(e.target.value)}
-                    className="w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/90 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-slate-100 text-xs font-heading font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-500 cursor-pointer"
+                {(selectedCategory !== 'all' || searchQuery.trim().length > 0) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedCategory('all');
+                      setSearchQuery('');
+                    }}
+                    className="glossy-pill glossy-pill-red h-10 px-3.5 text-xs gap-1.5"
                   >
-                    <option value="auto">Auto-detectar por palavras-chave e tópicos</option>
-                    {AGENT_CATEGORIES.map((cat) => (
-                      <option key={cat.id} value={cat.id}>
-                        {cat.label} — {cat.description}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="p-4 rounded-2xl holographic-surface text-xs text-slate-800 dark:text-slate-200 space-y-2">
-                  <span className="font-heading font-bold text-slate-900 dark:text-white uppercase tracking-wider text-[10px] block">
-                    Regras de Auditoria Automatizada:
-                  </span>
-                  <p className="leading-relaxed">
-                    • <strong>0% Risco Juridico:</strong> Apenas licencas permissivas <strong>MIT</strong> e <strong>Apache-2.0</strong> sao autorizadas.
-                  </p>
-                  <p className="leading-relaxed">
-                    • <strong>Gravacao Atomica:</strong> Valida a licenca e insere diretamente na tabela <code className="font-mono text-cyan-600 dark:text-cyan-300">agents</code> do Neon PostgreSQL.
-                  </p>
-                </div>
-
-                {githubStatus && (
-                  <div
-                    className={`p-3.5 rounded-2xl border text-xs leading-relaxed ${
-                      githubStatus.type === 'success'
-                        ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                        : githubStatus.type === 'warning'
-                        ? 'border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-200'
-                        : 'border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-300'
-                    }`}
-                  >
-                    {githubStatus.message}
-                  </div>
+                    <X className="w-3.5 h-3.5 shrink-0 relative z-10" strokeWidth={2.2} />
+                    <span className="relative z-10 whitespace-nowrap">Limpar Filtros</span>
+                  </button>
                 )}
+              </div>
+            )}
+          </div>
 
-                <div className="pt-2">
-                  <GlassCapsuleButton
-                    type="submit"
-                    variant="emerald"
-                    size="md"
-                    isLoading={isImporting}
-                    icon={<GitPullRequest className="w-4 h-4" strokeWidth={2} />}
-                    className="w-full justify-center"
-                  >
-                    {isImporting ? 'Auditando e Salvando...' : 'Baixar e Salvar como Agente'}
-                  </GlassCapsuleButton>
-                </div>
-              </form>
+          {activeTab === 'all' && (
+            <div className="pt-3 border-t border-[#0B1B3F]/[0.07]">
+              <TactilePillTabs
+                layout="scroll"
+                tabs={[
+                  {
+                    id: 'all',
+                    label: 'Todas',
+                    badge: categoryCounts.all,
+                    accent: 'navy',
+                    icon: <Layers className="w-3.5 h-3.5" strokeWidth={2.2} />,
+                  },
+                  {
+                    id: 'design',
+                    label: 'Design & UI/UX',
+                    badge: categoryCounts.design,
+                    accent: 'cyan',
+                    icon: <Palette className="w-3.5 h-3.5" strokeWidth={2.2} />,
+                  },
+                  {
+                    id: 'development',
+                    label: 'Desenvolvimento',
+                    badge: categoryCounts.development,
+                    accent: 'emerald',
+                    icon: <Code2 className="w-3.5 h-3.5" strokeWidth={2.2} />,
+                  },
+                  {
+                    id: 'architecture',
+                    label: 'Arquitetura & Cloud',
+                    badge: categoryCounts.architecture,
+                    accent: 'violet',
+                    icon: <Cloud className="w-3.5 h-3.5" strokeWidth={2.2} />,
+                  },
+                  {
+                    id: 'security',
+                    label: 'Segurança',
+                    badge: categoryCounts.security,
+                    accent: 'rose',
+                    icon: <ShieldCheck className="w-3.5 h-3.5" strokeWidth={2.2} />,
+                  },
+                  {
+                    id: 'data',
+                    label: 'Dados & IA',
+                    badge: categoryCounts.data,
+                    accent: 'amber',
+                    icon: <Sparkles className="w-3.5 h-3.5" strokeWidth={2.2} />,
+                  },
+                  {
+                    id: 'orchestration',
+                    label: 'Orquestração',
+                    badge: categoryCounts.orchestration,
+                    accent: 'navy',
+                    icon: <Cpu className="w-3.5 h-3.5" strokeWidth={2.2} />,
+                  },
+                  {
+                    id: 'general',
+                    label: 'Geral',
+                    badge: categoryCounts.general,
+                    accent: 'slate',
+                    icon: <Bot className="w-3.5 h-3.5" strokeWidth={2.2} />,
+                  },
+                ]}
+                activeId={selectedCategory}
+                onChange={(id) =>
+                  setSelectedCategory((prev) => (prev === id && id !== 'all' ? 'all' : id))
+                }
+              />
             </div>
           )}
         </section>
+
+        {/* FORMULÁRIOS FOCADOS: SUBIR .MD OU IMPORTAR GITHUB */}
+        {activeTab !== 'all' && (
+          <section className="max-w-3xl mx-auto w-full">
+            {activeTab === 'upload' && (
+              <div className="glass-panel p-5 sm:p-6 lg:p-7 space-y-5">
+                <div className="flex items-start gap-3 pb-4 border-b border-[#0B1B3F]/[0.08]">
+                  <div
+                    className="w-11 h-11 rounded-2xl shrink-0 text-white shadow-[0_10px_22px_-6px_rgba(15,43,123,0.4)] ring-2 ring-white/80 flex items-center justify-center"
+                    style={{
+                      background: 'linear-gradient(135deg, #4C1D95 0%, #6D28D9 55%, #A855F7 100%)',
+                    }}
+                  >
+                    <UploadCloud className="w-5 h-5" strokeWidth={2.2} />
+                  </div>
+                  <div className="min-w-0">
+                    <h2 className="font-heading font-extrabold text-lg sm:text-xl text-[#081940]">
+                      Subir Agente (.md)
+                    </h2>
+                    <p className="text-xs sm:text-sm text-[#4B5D82] leading-relaxed">
+                      Carregue um arquivo <code className="font-mono font-bold text-[#2563EB]">.md</code> do computador ou cole o prompt abaixo para registrar no Hub.
+                    </p>
+                  </div>
+                </div>
+
+                <form onSubmit={handleSaveManual} className="space-y-4">
+                  <div>
+                    <label className="block text-[11px] uppercase tracking-[0.11em] font-extrabold text-[#4B5D82] mb-1.5">
+                      Arquivo Markdown
+                    </label>
+                    <input
+                      type="file"
+                      accept=".md,.markdown"
+                      onChange={handleFileUpload}
+                      className="w-full text-xs text-[#4B5D82] file:mr-3 file:h-10 file:px-4 file:rounded-full file:border-0 file:text-xs file:font-heading file:font-extrabold file:bg-[#2563EB] file:text-white hover:file:bg-[#1D4ED8] cursor-pointer"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] uppercase tracking-[0.11em] font-extrabold text-[#4B5D82] mb-1.5">
+                      Identificador do Agente (sem espaços)
+                    </label>
+                    <input
+                      type="text"
+                      value={uploadName}
+                      onChange={(e) => setUploadName(e.target.value)}
+                      placeholder="ex: validador-arquitetural"
+                      className="glass-input w-full min-h-[44px] px-4 rounded-xl text-[#081940] placeholder:text-[#52658B]/70 font-mono text-base md:text-sm"
+                      required
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="min-w-0">
+                      <label className="block text-[11px] uppercase tracking-[0.11em] font-extrabold text-[#4B5D82] mb-1.5">
+                        Criador / Autor (opcional)
+                      </label>
+                      <input
+                        type="text"
+                        value={uploadAuthor}
+                        onChange={(e) => setUploadAuthor(e.target.value)}
+                        placeholder="ex: Vercel, Seu Nome"
+                        className="glass-input w-full min-h-[44px] px-4 rounded-xl text-[#081940] placeholder:text-[#52658B]/70 text-base md:text-sm"
+                      />
+                    </div>
+                    <div className="min-w-0">
+                      <label className="block text-[11px] uppercase tracking-[0.11em] font-extrabold text-[#4B5D82] mb-1.5">
+                        URL do GitHub / Origem (opcional)
+                      </label>
+                      <input
+                        type="text"
+                        value={uploadSourceUrl}
+                        onChange={(e) => setUploadSourceUrl(e.target.value)}
+                        placeholder="https://github.com/dono/repo"
+                        className="glass-input w-full min-h-[44px] px-4 rounded-xl text-[#081940] placeholder:text-[#52658B]/70 text-base md:text-sm"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between mb-2">
+                      <label className="text-[11px] uppercase tracking-[0.11em] font-extrabold text-[#4B5D82]">
+                        Categoria de Atuação
+                      </label>
+                      <span className="text-xs font-mono font-bold text-[#2563EB]">
+                        {getCategoryMeta(uploadCategory).label}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {AGENT_CATEGORIES.map((cat) => {
+                        const isSel = uploadCategory === cat.id;
+                        const meta = getCategoryMeta(cat.id);
+                        return (
+                          <button
+                            key={cat.id}
+                            type="button"
+                            onClick={() => setUploadCategory(cat.id)}
+                            className={`glossy-pill h-10 px-3 text-xs gap-1.5 w-full ${
+                              isSel ? 'glossy-pill-blue' : 'glossy-pill-white'
+                            }`}
+                            title={cat.label}
+                          >
+                            <span className="relative z-10 shrink-0">{meta.icon}</span>
+                            <span className="relative z-10 whitespace-nowrap">
+                              {meta.shortLabel}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] uppercase tracking-[0.11em] font-extrabold text-[#4B5D82] mb-1.5">
+                      Conteúdo Markdown do Agente
+                    </label>
+                    <textarea
+                      value={uploadContent}
+                      onChange={(e) => {
+                        setUploadContent(e.target.value);
+                        if (e.target.value.length > 30 && uploadCategory === 'general') {
+                          const detected = detectAgentCategory(uploadName, e.target.value);
+                          if (detected !== 'general') setUploadCategory(detected);
+                        }
+                      }}
+                      rows={6}
+                      placeholder="# Título do Agente&#10;&#10;## O Que Este Agente Faz&#10;Explique de forma clara o objetivo...&#10;&#10;## Quando Usar&#10;Indique o momento ideal para invocar no chat..."
+                      className="glass-input w-full p-4 rounded-xl text-[#081940] placeholder:text-[#52658B]/70 font-mono text-base md:text-sm custom-scrollbar"
+                      required
+                    />
+                  </div>
+
+                  {uploadStatus && (
+                    <div
+                      className={`p-3.5 rounded-2xl border text-xs font-semibold leading-relaxed ${
+                        uploadStatus.type === 'success'
+                          ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                          : uploadStatus.type === 'warning'
+                          ? 'border-amber-300 bg-amber-50 text-amber-900'
+                          : 'border-rose-300 bg-rose-50 text-rose-900'
+                      }`}
+                    >
+                      {uploadStatus.message}
+                    </div>
+                  )}
+
+                  <div className="pt-1">
+                    <GlassCapsuleButton
+                      type="submit"
+                      variant="blue"
+                      size="lg"
+                      isLoading={isSavingManual}
+                      icon={<FileText className="w-4 h-4" strokeWidth={2.2} />}
+                      className="w-full"
+                    >
+                      {isSavingManual ? 'Gravando Agente...' : 'Salvar Agente (.md)'}
+                    </GlassCapsuleButton>
+                  </div>
+                </form>
+              </div>
+            )}
+
+            {activeTab === 'github' && (
+              <div className="glass-panel p-5 sm:p-6 lg:p-7 space-y-5">
+                <div className="flex items-start gap-3 pb-4 border-b border-[#0B1B3F]/[0.08]">
+                  <div
+                    className="w-11 h-11 rounded-2xl shrink-0 text-white shadow-[0_10px_22px_-6px_rgba(13,148,136,0.45)] ring-2 ring-white/80 flex items-center justify-center"
+                    style={{
+                      background: 'linear-gradient(135deg, #0F766E 0%, #0D9488 55%, #2DD4BF 100%)',
+                    }}
+                  >
+                    <GitPullRequest className="w-5 h-5" strokeWidth={2.2} />
+                  </div>
+                  <div className="min-w-0">
+                    <h2 className="font-heading font-extrabold text-lg sm:text-xl text-[#081940]">
+                      Importar de Repositório GitHub
+                    </h2>
+                    <p className="text-xs sm:text-sm text-[#4B5D82] leading-relaxed">
+                      Cole a URL de um repositório ou arquivo <code className="font-mono font-bold text-[#0F766E]">.md</code> no GitHub para auditar a licença e gravar no Neon.
+                    </p>
+                  </div>
+                </div>
+
+                <form onSubmit={handleImportGithub} className="space-y-4">
+                  <div>
+                    <label className="block text-[11px] uppercase tracking-[0.11em] font-extrabold text-[#4B5D82] mb-1.5">
+                      URL do Repositório GitHub
+                    </label>
+                    <input
+                      type="text"
+                      value={githubUrl}
+                      onChange={(e) => setGithubUrl(e.target.value)}
+                      placeholder="https://github.com/usuario/meu-agente"
+                      className="glass-input w-full min-h-[44px] px-4 rounded-xl text-[#081940] placeholder:text-[#52658B]/70 text-base md:text-sm"
+                      required
+                    />
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="text-[11px] uppercase tracking-[0.11em] font-extrabold text-[#4B5D82]">
+                        Categoria
+                      </label>
+                      <span className="text-xs font-mono font-bold text-[#0F766E]">
+                        {githubCategory === 'auto'
+                          ? 'Detecção Automática'
+                          : getCategoryMeta(githubCategory).label}
+                      </span>
+                    </div>
+                    <select
+                      value={githubCategory}
+                      onChange={(e) => setGithubCategory(e.target.value)}
+                      className="glass-input w-full min-h-[44px] px-4 rounded-xl text-[#081940] text-base md:text-sm font-semibold cursor-pointer"
+                    >
+                      <option value="auto">Auto-detectar por palavras-chave e tópicos</option>
+                      {AGENT_CATEGORIES.map((cat) => (
+                        <option key={cat.id} value={cat.id}>
+                          {cat.label} — {cat.description}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {/* Superfície Violeta de Auditoria Inteligente (.projection-surface) */}
+                  <div className="projection-surface p-4 text-xs text-[#312E81] space-y-1.5">
+                    <span className="font-heading font-extrabold text-[#4C1D95] uppercase tracking-[0.11em] text-[10px] block">
+                      Auditoria Automatizada &amp; Governança
+                    </span>
+                    <p className="leading-relaxed">
+                      <strong>0% Risco Jurídico:</strong> Apenas licenças permissivas{' '}
+                      <strong>MIT</strong> e <strong>Apache-2.0</strong> são autorizadas.
+                    </p>
+                    <p className="leading-relaxed">
+                      <strong>Gravação Atômica:</strong> Valida a licença via API/arquivo e grava diretamente na tabela{' '}
+                      <code className="font-mono font-bold text-[#6D28D9]">agents</code> do Neon PostgreSQL.
+                    </p>
+                  </div>
+
+                  {githubStatus && (
+                    <div
+                      className={`p-3.5 rounded-2xl border text-xs font-semibold leading-relaxed ${
+                        githubStatus.type === 'success'
+                          ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                          : githubStatus.type === 'warning'
+                          ? 'border-amber-300 bg-amber-50 text-amber-900'
+                          : 'border-rose-300 bg-rose-50 text-rose-900'
+                      }`}
+                    >
+                      {githubStatus.message}
+                    </div>
+                  )}
+
+                  <div className="pt-1">
+                    <GlassCapsuleButton
+                      type="submit"
+                      variant="emerald"
+                      size="lg"
+                      isLoading={isImporting}
+                      icon={<GitPullRequest className="w-4 h-4" strokeWidth={2.2} />}
+                      className="w-full"
+                    >
+                      {isImporting ? 'Auditando e Salvando...' : 'Auditar e Importar Agente'}
+                    </GlassCapsuleButton>
+                  </div>
+                </form>
+              </div>
+            )}
+          </section>
         )}
 
-        {/* SECTION: AGENT CARDS WITH CATEGORIES AND SIMPLIFIED DESCRIPTIONS */}
-        <section className="space-y-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
-            <div>
-              <h2 className="font-heading font-black text-2xl text-slate-900 dark:text-white tracking-tight flex items-center gap-2">
-                <span>Agentes Disponiveis</span>
-                <span className="text-sm font-heading font-bold px-2.5 py-0.5 rounded-full bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 border border-cyan-500/20">
-                  {filteredAgents.length}{filteredAgents.length !== agents.length ? ` de ${agents.length}` : ''}
+        {/* CATÁLOGO DE AGENTES */}
+        <section className="space-y-4 sm:space-y-5">
+          {/* Cabeçalho da Seção + Barra de Ações em Lote */}
+          <div className="glass-panel p-4 sm:px-5 flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div className="min-w-0 space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="font-heading font-extrabold text-lg sm:text-xl text-[#081940] tracking-tight">
+                  Agentes Disponíveis
+                </h2>
+                <span className="px-2.5 py-0.5 rounded-full text-xs font-extrabold tabular-nums lining-nums bg-blue-600/10 text-[#1D4ED8] border border-blue-400/35 whitespace-nowrap">
+                  {filteredAgents.length}
+                  {filteredAgents.length !== agents.length ? ` de ${agents.length}` : ''}
                 </span>
-              </h2>
-              <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-                Organizados por especialidades taticas, prontos para invocacao direta no Antigravity via MCP.
-              </p>
+                {selectedCategory !== 'all' && (
+                  <span className="text-xs font-bold text-[#4B5D82] whitespace-nowrap">
+                    em {getCategoryMeta(selectedCategory).label}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 text-xs text-[#52658B]">
+                <span className="font-semibold">
+                  Invocação no chat:{' '}
+                  <code className="font-mono font-bold text-[#2563EB]">/nome</code> ou via MCP
+                </span>
+                {isEnriching && (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-violet-100 text-violet-900 border border-violet-300 text-[11px] font-bold whitespace-nowrap">
+                    <Loader2 className="w-3 h-3 animate-spin shrink-0" strokeWidth={2.2} />
+                    Enriquecendo metadados...
+                  </span>
+                )}
+                {isTranslating && (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-sky-100 text-sky-900 border border-sky-300 text-[11px] font-bold whitespace-nowrap">
+                    <Loader2 className="w-3 h-3 animate-spin shrink-0" strokeWidth={2.2} />
+                    Traduzindo {translatingCount} para pt-BR...
+                  </span>
+                )}
+              </div>
             </div>
-            <div className="flex items-center gap-3">
-              {agents.length > 0 && (
+
+            {!loading && agents.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {filteredAgents.length > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => handleEnrichAgents({ force: true })}
+                      disabled={isEnriching}
+                      className="glossy-pill glossy-pill-violet h-10 px-3.5 text-xs gap-1.5"
+                      title="Pesquisar no GitHub e atualizar criador e resumo útil nos cards"
+                    >
+                      <RefreshCw
+                        className={`w-3.5 h-3.5 shrink-0 relative z-10 ${isEnriching ? 'animate-spin' : ''}`}
+                        strokeWidth={2.2}
+                      />
+                      <span className="relative z-10 whitespace-nowrap">
+                        {isEnriching ? 'Pesquisando...' : 'Enriquecer'}
+                      </span>
+                    </button>
+
+                    <select
+                      value={batchTargetCategory}
+                      aria-label="Mover agentes visíveis para categoria"
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setBatchTargetCategory(val);
+                        if (val) {
+                          handleBatchMoveCategory(val);
+                          setBatchTargetCategory('');
+                        }
+                      }}
+                      className="glass-input h-10 px-3.5 rounded-full text-base md:text-xs font-bold text-[#081940] cursor-pointer"
+                    >
+                      <option value="">Mover visíveis...</option>
+                      {AGENT_CATEGORIES.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.label}
+                        </option>
+                      ))}
+                    </select>
+                  </>
+                )}
+
                 <button
+                  type="button"
                   onClick={async () => {
                     if (
                       confirm(
-                        'Deseja excluir todos os agentes cadastrados e deixar o catalogo limpo?'
+                        'Deseja excluir todos os agentes cadastrados e deixar o catálogo limpo?'
                       )
                     ) {
                       setAgents([]);
@@ -1704,264 +2030,124 @@ export default function HomePage() {
                       }
                     }
                   }}
-                  className="text-xs font-heading font-bold text-red-500 hover:text-red-600 flex items-center gap-1 p-1 cursor-pointer transition-colors"
-                  title="Excluir todos os agentes"
+                  className="glossy-pill glossy-pill-red h-10 px-3.5 text-xs gap-1.5"
+                  title="Excluir todos os agentes cadastrados"
                 >
-                  <Trash2 className="w-3.5 h-3.5" strokeWidth={2} />
-                  Limpar Catalogo
+                  <Trash2 className="w-3.5 h-3.5 shrink-0 relative z-10" strokeWidth={2.2} />
+                  <span className="relative z-10 whitespace-nowrap">Limpar Tudo</span>
                 </button>
-              )}
-              <span className="text-xs font-mono text-slate-400 hidden sm:inline">
-                Invocacao: digite <span className="text-cyan-600 dark:text-cyan-400 font-bold">/nome</span> no chat
-              </span>
-            </div>
+              </div>
+            )}
           </div>
 
-          {/* TACTILE CATEGORY FILTER TABS & SEARCH BAR */}
-          <div className="space-y-3">
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-              <div className="relative flex-1 max-w-md">
-                <Search
-                  className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                  strokeWidth={2}
-                />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Buscar por nome, criador, comando, categoria ou para que serve..."
-                  className="w-full pl-9 pr-8 py-2.5 rounded-full bg-white/80 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-800/80 text-slate-900 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 font-heading text-xs focus:outline-none focus:ring-2 focus:ring-cyan-500 backdrop-blur-xl transition-all"
-                />
-                {searchQuery && (
-                  <button
-                    type="button"
-                    onClick={() => setSearchQuery('')}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
-                    title="Limpar busca"
-                  >
-                    <X className="w-3.5 h-3.5" strokeWidth={2} />
-                  </button>
-                )}
-              </div>
-
-              {(selectedCategory !== 'all' || searchQuery.trim().length > 0) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedCategory('all');
-                    setSearchQuery('');
-                  }}
-                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full text-xs font-heading font-bold bg-slate-100 dark:bg-slate-900 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-800 hover:border-cyan-500 hover:text-cyan-600 dark:hover:text-cyan-400 transition-colors cursor-pointer shrink-0"
-                >
-                  <X className="w-3.5 h-3.5" strokeWidth={2} />
-                  Limpar filtros
-                </button>
-              )}
-            </div>
-
-            <div className="max-w-full">
-              <TactilePillTabs
-                tabs={[
-                  {
-                    id: 'all',
-                    label: 'Todas',
-                    badge: categoryCounts.all,
-                    accent: 'cyan',
-                    icon: <Layers className="w-4 h-4" strokeWidth={2} />,
-                  },
-                  {
-                    id: 'design',
-                    label: 'Design & UI/UX',
-                    badge: categoryCounts.design,
-                    accent: 'cyan',
-                    icon: <Palette className="w-4 h-4" strokeWidth={2} />,
-                  },
-                  {
-                    id: 'development',
-                    label: 'Desenvolvimento',
-                    badge: categoryCounts.development,
-                    accent: 'emerald',
-                    icon: <Code2 className="w-4 h-4" strokeWidth={2} />,
-                  },
-                  {
-                    id: 'architecture',
-                    label: 'Arquitetura & Cloud',
-                    badge: categoryCounts.architecture,
-                    accent: 'violet',
-                    icon: <Cloud className="w-4 h-4" strokeWidth={2} />,
-                  },
-                  {
-                    id: 'security',
-                    label: 'Segurança & Review',
-                    badge: categoryCounts.security,
-                    accent: 'rose',
-                    icon: <ShieldCheck className="w-4 h-4" strokeWidth={2} />,
-                  },
-                  {
-                    id: 'data',
-                    label: 'Dados & IA',
-                    badge: categoryCounts.data,
-                    accent: 'amber',
-                    icon: <Sparkles className="w-4 h-4" strokeWidth={2} />,
-                  },
-                  {
-                    id: 'orchestration',
-                    label: 'Orquestração',
-                    badge: categoryCounts.orchestration,
-                    accent: 'indigo',
-                    icon: <Cpu className="w-4 h-4" strokeWidth={2} />,
-                  },
-                  {
-                    id: 'general',
-                    label: 'Geral',
-                    badge: categoryCounts.general,
-                    accent: 'slate',
-                    icon: <Bot className="w-4 h-4" strokeWidth={2} />,
-                  },
-                ]}
-                activeId={selectedCategory}
-                onChange={(id) =>
-                  setSelectedCategory((prev) => (prev === id && id !== 'all' ? 'all' : id))
-                }
-              />
-            </div>
-          </div>
-
-          {/* STATUS, ENRICHMENT & BATCH MOVE BAR */}
-          {!loading && (filteredAgents.length > 0 || isTranslating || isEnriching) && (
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-2.5 rounded-2xl bg-slate-100/70 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800/80 backdrop-blur-md">
-              <div className="flex flex-wrap items-center gap-3 text-xs text-slate-700 dark:text-slate-300 font-heading">
-                <span className="inline-flex items-center gap-1.5">
-                  <Layers className="w-4 h-4 text-cyan-600 dark:text-cyan-400 shrink-0" strokeWidth={2} />
-                  <span>
-                    Mostrando <strong>{filteredAgents.length}</strong> de{' '}
-                    <strong>{normalizedAgents.length}</strong> agente{normalizedAgents.length !== 1 ? 's' : ''}
-                    {selectedCategory !== 'all' ? ` em "${getCategoryMeta(selectedCategory).label}"` : ''}
-                  </span>
-                </span>
-                {isEnriching && (
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border border-indigo-500/20 text-[11px] font-bold">
-                    <Loader2 className="w-3 h-3 animate-spin" strokeWidth={2.2} />
-                    Pesquisando criador e resumo útil...
-                  </span>
-                )}
-                {isTranslating && (
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-cyan-500/10 text-cyan-700 dark:text-cyan-300 border border-cyan-500/20 text-[11px] font-bold">
-                    <Loader2 className="w-3 h-3 animate-spin" strokeWidth={2.2} />
-                    Traduzindo {translatingCount} para pt-BR...
-                  </span>
-                )}
-              </div>
-
-              {filteredAgents.length > 0 && (
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleEnrichAgents({ force: true })}
-                    disabled={isEnriching}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 border border-indigo-500/25 text-xs font-heading font-bold transition-colors cursor-pointer disabled:opacity-50"
-                    title="Pesquisar no GitHub e atualizar criador e resumo útil nos cards"
-                  >
-                    <RefreshCw
-                      className={`w-3.5 h-3.5 ${isEnriching ? 'animate-spin' : ''}`}
-                      strokeWidth={2}
-                    />
-                    {isEnriching ? 'Pesquisando...' : 'Pesquisar e Enriquecer'}
-                  </button>
-                  <span className="text-xs font-heading font-semibold text-slate-500 dark:text-slate-400 shrink-0">
-                    Mover visíveis:
-                  </span>
-                  <select
-                    value={batchTargetCategory}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setBatchTargetCategory(val);
-                      if (val) {
-                        handleBatchMoveCategory(val);
-                        setBatchTargetCategory('');
-                      }
-                    }}
-                    className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 text-xs font-heading font-bold focus:outline-none focus:ring-1 focus:ring-cyan-500 cursor-pointer shadow-xs"
-                  >
-                    <option value="">Escolher categoria...</option>
-                    {AGENT_CATEGORIES.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-            </div>
-          )}
-
+          {/* ESTADOS: LOADING / VAZIO / GRADE DE CARDS */}
           {loading ? (
-            <div className="p-12 text-center text-xs font-heading font-bold text-slate-400">
-              Carregando catalogo de agentes...
+            <div className="glass-panel p-12 text-center space-y-3">
+              <Loader2 className="w-7 h-7 text-[#2563EB] animate-spin mx-auto" strokeWidth={2.2} />
+              <p className="text-xs font-heading font-bold text-[#4B5D82]">
+                Carregando catálogo de agentes do Hub...
+              </p>
             </div>
           ) : agents.length === 0 ? (
-            <div className="glow-card p-12 text-center space-y-4">
-              <div className="w-14 h-14 rounded-2xl bg-cyan-500/10 border border-cyan-500/20 text-cyan-600 dark:text-cyan-400 flex items-center justify-center mx-auto">
-                <Bot className="w-7 h-7" strokeWidth={1.75} />
+            <div className="glass-panel p-10 sm:p-12 text-center space-y-4">
+              <div
+                className="w-14 h-14 rounded-2xl text-white flex items-center justify-center mx-auto ring-2 ring-white/80 shadow-[0_12px_24px_-8px_rgba(37,99,235,0.45)]"
+                style={{
+                  background: 'linear-gradient(135deg, #0F2B7B 0%, #2563EB 55%, #00D2FF 100%)',
+                }}
+              >
+                <Bot className="w-7 h-7" strokeWidth={2} />
               </div>
               <div className="space-y-1">
-                <h3 className="font-heading font-bold text-lg text-slate-900 dark:text-white">
-                  Catalogo Limpo e Pronto
+                <h3 className="font-heading font-extrabold text-lg text-[#081940]">
+                  Catálogo Limpo e Pronto
                 </h3>
-                <p className="text-xs sm:text-sm text-slate-500 max-w-md mx-auto leading-relaxed">
-                  Nenhum agente cadastrado. Suba seus proprios arquivos{' '}
-                  <code className="font-mono text-cyan-600 dark:text-cyan-400 font-bold">.md</code>{' '}
-                  ou informe URLs do GitHub acima para adicionar seus agentes personalizados.
+                <p className="text-xs sm:text-sm text-[#4B5D82] max-w-md mx-auto leading-relaxed">
+                  Nenhum agente cadastrado ainda. Suba seus arquivos{' '}
+                  <code className="font-mono font-bold text-[#2563EB]">.md</code> ou importe repositórios do GitHub para começar.
                 </p>
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('upload')}
+                  className="glossy-pill glossy-pill-blue h-10 px-4 text-xs gap-1.5"
+                >
+                  <UploadCloud className="w-3.5 h-3.5 shrink-0 relative z-10" strokeWidth={2.2} />
+                  <span className="relative z-10 whitespace-nowrap">Subir .md</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('github')}
+                  className="glossy-pill glossy-pill-emerald h-10 px-4 text-xs gap-1.5"
+                >
+                  <GitPullRequest className="w-3.5 h-3.5 shrink-0 relative z-10" strokeWidth={2.2} />
+                  <span className="relative z-10 whitespace-nowrap">Importar GitHub</span>
+                </button>
               </div>
             </div>
           ) : filteredAgents.length === 0 ? (
-            <div className="glow-card p-12 text-center space-y-4">
-              <div className="w-14 h-14 rounded-2xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-400 flex items-center justify-center mx-auto">
-                <Search className="w-7 h-7" strokeWidth={1.75} />
+            <div className="glass-panel p-10 sm:p-12 text-center space-y-4">
+              <div className="w-14 h-14 rounded-2xl bg-slate-100 border border-slate-200 text-[#4B5D82] flex items-center justify-center mx-auto">
+                <Search className="w-7 h-7" strokeWidth={2} />
               </div>
               <div className="space-y-1">
-                <h3 className="font-heading font-bold text-lg text-slate-900 dark:text-white">
-                  Nenhum Agente Encontrado Nesta Categoria
+                <h3 className="font-heading font-extrabold text-lg text-[#081940]">
+                  Nenhum Agente Encontrado
                 </h3>
-                <p className="text-xs sm:text-sm text-slate-500 max-w-md mx-auto leading-relaxed">
-                  Nao ha agentes cadastrados para os filtros aplicados (Categoria: &ldquo;{selectedCategory !== 'all' ? getCategoryMeta(selectedCategory).label : 'Todas'}&rdquo;{searchQuery ? `, Busca: "${searchQuery}"` : ''}).
+                <p className="text-xs sm:text-sm text-[#4B5D82] max-w-md mx-auto leading-relaxed">
+                  Não há agentes correspondentes aos filtros aplicados (Categoria: &ldquo;
+                  {selectedCategory !== 'all' ? getCategoryMeta(selectedCategory).label : 'Todas'}
+                  &rdquo;{searchQuery ? `, Busca: "${searchQuery}"` : ''}).
                 </p>
               </div>
               <button
+                type="button"
                 onClick={() => {
                   setSelectedCategory('all');
                   setSearchQuery('');
                 }}
-                className="px-4 py-2 rounded-full bg-cyan-600 hover:bg-cyan-500 text-white font-heading font-bold text-xs transition-colors cursor-pointer"
+                className="glossy-pill glossy-pill-blue h-10 px-4 text-xs"
               >
-                Ver Todos os Agentes ({agents.length})
+                Ver Todos ({agents.length})
               </button>
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 sm:gap-5">
               {filteredAgents.map((agent) => {
                 const isNeonSaved = agent.database === 'Neon PostgreSQL';
                 const catMeta = getCategoryMeta(agent.category);
                 const creatorUrl = agent.authorUrl || agent.sourceUrl || null;
+
                 return (
                   <article
                     key={agent.name}
-                    className={`p-5 pt-6 rounded-3xl border-2 backdrop-blur-xl transition-all duration-300 flex flex-col justify-between gap-4 group relative overflow-hidden ${catMeta.cardClass}`}
+                    className={`glass-panel glass-panel-hover p-4 sm:p-5 pt-6 flex flex-col justify-between gap-4 min-w-0 overflow-hidden group ${catMeta.borderTint}`}
                   >
+                    {/* Barra cromática superior da categoria */}
                     <div
                       aria-hidden="true"
-                      className={`absolute inset-x-0 top-0 h-2 ${catMeta.topBarClass}`}
+                      className={`absolute inset-x-0 top-0 h-1.5 ${catMeta.topBarClass}`}
                     />
-                    <div className="space-y-3.5">
-                      {/* Topo limpo: Ícone + Título em pt-BR + /comando + Categoria + Remover */}
-                      <div className="flex items-start gap-3">
-                        <div className={`w-11 h-11 rounded-2xl border flex items-center justify-center shrink-0 mt-0.5 ${catMeta.iconWrapClass}`}>
+                    {/* Aurora difusa suave da categoria */}
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute -right-12 -top-12 h-36 w-36 rounded-full blur-[50px]"
+                      style={{ background: catMeta.auroraColor }}
+                    />
+
+                    <div className="relative z-10 space-y-3.5 min-w-0">
+                      {/* Cabeçalho do Card: Ícone + Título + Ações inline */}
+                      <div className="flex items-start gap-3 min-w-0">
+                        <div
+                          className="w-11 h-11 rounded-2xl shrink-0 mt-0.5 flex items-center justify-center shadow-[0_10px_22px_-6px_rgba(15,43,123,0.38)] ring-2 ring-white/80"
+                          style={{ background: catMeta.iconGrad }}
+                        >
                           {catMeta.largeIcon}
                         </div>
 
-                        <div className="min-w-0 flex-1 space-y-1">
-                          <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1 space-y-1.5">
+                          <div className="flex items-start justify-between gap-2 min-w-0">
                             {editingAgentName === agent.name ? (
                               <div className="flex items-center gap-1.5 flex-1 min-w-0">
                                 <input
@@ -1979,57 +2165,57 @@ export default function HomePage() {
                                   autoFocus
                                   disabled={isSavingTitle}
                                   placeholder="Título do card"
-                                  className="w-full min-w-0 px-2.5 py-1 rounded-lg text-[13px] font-heading font-bold bg-white dark:bg-slate-900 border border-cyan-500/60 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-cyan-500/40"
+                                  className="glass-input w-full min-w-0 h-9 px-2.5 rounded-xl text-base md:text-xs font-heading font-bold text-[#081940]"
                                   aria-label={`Editar título de ${agent.name}`}
                                 />
                                 <button
                                   type="button"
                                   onClick={() => handleSaveTitle(agent.name)}
                                   disabled={isSavingTitle}
-                                  className="text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10 p-1 rounded-lg cursor-pointer shrink-0 min-h-[30px] min-w-[30px] flex items-center justify-center transition-colors disabled:opacity-50"
+                                  className="glossy-pill glossy-pill-emerald h-9 w-9 p-0 shrink-0"
                                   title="Salvar título"
                                   aria-label={`Salvar título de ${agent.name}`}
                                 >
                                   {isSavingTitle ? (
-                                    <Loader2 className="w-4 h-4 animate-spin" strokeWidth={2} />
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin relative z-10" strokeWidth={2.2} />
                                   ) : (
-                                    <Check className="w-4 h-4" strokeWidth={2.5} />
+                                    <Check className="w-3.5 h-3.5 relative z-10" strokeWidth={2.5} />
                                   )}
                                 </button>
                                 <button
                                   type="button"
                                   onClick={handleCancelEditTitle}
                                   disabled={isSavingTitle}
-                                  className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-500/10 p-1 rounded-lg cursor-pointer shrink-0 min-h-[30px] min-w-[30px] flex items-center justify-center transition-colors disabled:opacity-50"
+                                  className="glossy-pill glossy-pill-white h-9 w-9 p-0 shrink-0"
                                   title="Cancelar edição"
                                   aria-label="Cancelar edição"
                                 >
-                                  <X className="w-4 h-4" strokeWidth={2} />
+                                  <X className="w-3.5 h-3.5 relative z-10" strokeWidth={2.2} />
                                 </button>
                               </div>
                             ) : (
                               <>
-                                <h3 className="font-heading font-extrabold text-[15px] text-slate-900 dark:text-white leading-snug line-clamp-2">
+                                <h3 className="font-heading font-extrabold text-sm sm:text-[15px] text-[#081940] leading-snug line-clamp-2 min-w-0 flex-1">
                                   {agent.title}
                                 </h3>
-                                <div className="flex items-center gap-0.5 shrink-0 -mt-1 -mr-1">
+                                <div className="flex items-center gap-1 shrink-0">
                                   <button
                                     type="button"
                                     onClick={() => handleStartEditTitle(agent)}
-                                    className="text-slate-400 hover:text-cyan-500 opacity-60 group-hover:opacity-100 transition-all p-1 cursor-pointer min-h-[32px] min-w-[32px] flex items-center justify-center rounded-lg hover:bg-cyan-500/10"
+                                    className="w-8 h-8 rounded-full flex items-center justify-center text-[#4B5D82] hover:text-[#2563EB] hover:bg-blue-500/10 transition-colors cursor-pointer shrink-0"
                                     title="Editar título"
                                     aria-label={`Editar título de ${agent.name}`}
                                   >
-                                    <Pencil className="w-3.5 h-3.5" strokeWidth={2} />
+                                    <Pencil className="w-3.5 h-3.5" strokeWidth={2.2} />
                                   </button>
                                   <button
                                     type="button"
                                     onClick={() => handleDelete(agent.name)}
-                                    className="text-slate-400 hover:text-red-500 opacity-60 group-hover:opacity-100 transition-all p-1 cursor-pointer min-h-[32px] min-w-[32px] flex items-center justify-center rounded-lg hover:bg-red-500/10"
+                                    className="w-8 h-8 rounded-full flex items-center justify-center text-[#4B5D82] hover:text-[#E11D48] hover:bg-rose-500/10 transition-colors cursor-pointer shrink-0"
                                     title="Remover agente"
                                     aria-label={`Remover ${agent.name}`}
                                   >
-                                    <Trash2 className="w-4 h-4" strokeWidth={2} />
+                                    <Trash2 className="w-3.5 h-3.5" strokeWidth={2.2} />
                                   </button>
                                 </div>
                               </>
@@ -2037,11 +2223,8 @@ export default function HomePage() {
                           </div>
 
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="font-mono text-[11px] font-bold text-cyan-700 dark:text-cyan-400">
+                            <span className="font-mono text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#0A2463]/[0.07] text-[#0A2463] whitespace-nowrap">
                               {agent.chatCommand}
-                            </span>
-                            <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">
-                              ·
                             </span>
                             <button
                               type="button"
@@ -2052,7 +2235,7 @@ export default function HomePage() {
                                     : agent.category || 'general'
                                 )
                               }
-                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-heading font-bold border transition-colors cursor-pointer ${catMeta.badgeClass}`}
+                              className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-heading font-extrabold border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${catMeta.badgeClass}`}
                               title={`Filtrar por ${catMeta.label}`}
                             >
                               {catMeta.icon}
@@ -2062,88 +2245,90 @@ export default function HomePage() {
                         </div>
                       </div>
 
-                      {/* Quem criou + Licença */}
-                      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-slate-100/80 dark:bg-slate-900/80 border border-slate-200/70 dark:border-slate-800/80 text-[11px]">
+                      {/* Barra de Autoria e Licença (.glass-cell) */}
+                      <div className="glass-cell flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-[11px] min-w-0">
                         <div className="flex items-center gap-1.5 min-w-0">
-                          <UserCheck className="w-3.5 h-3.5 text-indigo-500 shrink-0" strokeWidth={2} />
-                          <span className="text-slate-500 dark:text-slate-400 font-medium shrink-0">
-                            Criado por:
-                          </span>
+                          <UserCheck className="w-3.5 h-3.5 text-[#2563EB] shrink-0" strokeWidth={2.2} />
+                          <span className="text-[#52658B] font-semibold shrink-0">Criador:</span>
                           {creatorUrl ? (
                             <a
                               href={creatorUrl}
                               target="_blank"
                               rel="noreferrer"
-                              className="font-heading font-bold text-indigo-700 dark:text-indigo-300 hover:underline truncate inline-flex items-center gap-1"
-                              title={`Abrir perfil/repositório: ${creatorUrl}`}
+                              className="font-heading font-bold text-[#0A2463] hover:text-[#2563EB] hover:underline truncate inline-flex items-center gap-1 min-w-0"
+                              title={`Abrir origem: ${creatorUrl}`}
                             >
                               <span className="truncate">{agent.author || 'Ver repositório'}</span>
-                              <ExternalLink className="w-3 h-3 shrink-0" strokeWidth={2} />
+                              <ExternalLink className="w-3 h-3 shrink-0" strokeWidth={2.2} />
                             </a>
                           ) : (
-                            <span className="font-heading font-bold text-slate-800 dark:text-slate-200 truncate">
+                            <span className="font-heading font-bold text-[#081940] truncate">
                               {agent.author || 'Autor local'}
                             </span>
                           )}
                         </div>
                         {agent.license && (
-                          <span className="px-1.5 py-0.5 rounded-md bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20 text-[10px] font-mono font-bold shrink-0">
+                          <span className="px-2 py-0.5 rounded-full bg-teal-500/12 text-teal-900 border border-teal-400/45 text-[10px] font-mono font-bold whitespace-nowrap shrink-0">
                             {agent.license}
                           </span>
                         )}
                       </div>
 
-                      {/* Para que serve — descrição concreta e útil */}
-                      <div className="space-y-1">
-                        <span className={`block text-[10px] font-heading font-extrabold uppercase tracking-wider ${catMeta.accentTextClass}`}>
+                      {/* Para que serve */}
+                      <div className="space-y-1 min-w-0">
+                        <span
+                          className={`block text-[10px] font-heading font-extrabold uppercase tracking-[0.11em] ${catMeta.accentTextClass}`}
+                        >
                           Para que serve
                         </span>
-                        <p className="text-[13px] text-slate-800 dark:text-slate-100 leading-relaxed line-clamp-3">
+                        <p className="text-[13px] text-[#0B1B3F] leading-relaxed line-clamp-3 font-medium">
                           {agent.whatItDoes}
                         </p>
                       </div>
 
-                      {/* Quando usar — uma linha prática e fácil de escanear */}
-                      <div className="flex items-start gap-2 pt-2.5 border-t border-slate-200/70 dark:border-slate-800/70">
+                      {/* Quando usar */}
+                      <div className="flex items-start gap-2 pt-2.5 border-t border-[#0B1B3F]/[0.07] min-w-0">
                         <Lightbulb
-                          className="w-3.5 h-3.5 text-amber-500 shrink-0 mt-0.5"
+                          className="w-3.5 h-3.5 text-[#D97706] shrink-0 mt-0.5"
                           strokeWidth={2.2}
                         />
-                        <p className="text-xs text-slate-600 dark:text-slate-400 leading-snug line-clamp-2">
-                          <strong className="font-heading font-bold text-slate-700 dark:text-slate-300">
+                        <p className="text-xs text-[#4B5D82] leading-snug line-clamp-2 min-w-0">
+                          <strong className="font-heading font-bold text-[#081940]">
                             Quando usar:{' '}
                           </strong>
                           {agent.whenToUse}
                         </p>
                       </div>
 
-                      {/* Status discreto (Nuvem / Local + Traduzido) */}
-                      <div className="flex flex-wrap items-center gap-2 text-[10px] font-heading font-semibold text-slate-500 dark:text-slate-400">
-                        <span className="inline-flex items-center gap-1.5">
+                      {/* Status discreto (Neon / Local + pt-BR) */}
+                      <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold text-[#52658B]">
+                        <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
                           <span
-                            className={`w-1.5 h-1.5 rounded-full ${
-                              isNeonSaved ? 'bg-emerald-500' : 'bg-amber-500'
+                            className={`w-2 h-2 rounded-full shrink-0 ${
+                              isNeonSaved
+                                ? 'bg-teal-500 shadow-[0_0_8px_rgba(20,184,166,0.75)]'
+                                : 'bg-amber-500'
                             }`}
                           />
-                          {isNeonSaved ? 'Salvo no Neon' : 'Salvo no navegador'}
+                          {isNeonSaved ? 'Salvo no Neon' : 'Cache Local'}
                         </span>
                         {agent.isTranslated && (
-                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-cyan-500/10 text-cyan-700 dark:text-cyan-300 border border-cyan-500/20">
-                            <Languages className="w-3 h-3" strokeWidth={2} />
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-violet-500/12 text-[#5B21B6] border border-violet-300/60 text-[10px] font-bold whitespace-nowrap">
+                            <Languages className="w-3 h-3 shrink-0" strokeWidth={2.2} />
                             pt-BR
                           </span>
                         )}
                       </div>
                     </div>
 
-                    {/* Rodapé limpo em uma única linha */}
-                    <div className="pt-3 border-t border-slate-200/80 dark:border-slate-800/80 flex items-center justify-between gap-2">
+                    {/* Rodapé do Card: Altura uniforme h-9 em 1 linha, zero quebra */}
+                    <div className="relative z-10 pt-3 border-t border-[#0B1B3F]/[0.08] flex items-center justify-between gap-2 min-w-0">
                       <select
                         value={agent.category || 'general'}
                         onChange={(e) => handleUpdateCategory(agent.name, e.target.value)}
                         aria-label={`Categoria de ${agent.name}`}
                         title="Alterar categoria"
-                        className="min-h-[38px] max-w-[140px] text-[11px] font-heading font-bold px-2.5 py-1.5 rounded-xl bg-slate-100/80 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-cyan-500 cursor-pointer transition-colors truncate"
+                        className="glass-input h-9 min-h-[36px] max-w-[148px] px-2.5 rounded-full text-base md:text-[11px] font-heading font-bold text-[#081940] cursor-pointer truncate min-w-0"
                       >
                         {AGENT_CATEGORIES.map((c) => (
                           <option key={c.id} value={c.id}>
@@ -2156,33 +2341,32 @@ export default function HomePage() {
                         <button
                           type="button"
                           onClick={() => setPreviewAgent(agent)}
-                          className="min-h-[38px] min-w-[38px] p-2 rounded-full bg-slate-100 dark:bg-slate-900 hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors cursor-pointer flex items-center justify-center"
-                          title="Ver detalhes e arquivo .md completo"
+                          className="glossy-pill glossy-pill-white h-9 w-9 p-0"
+                          title="Ver detalhes e Markdown completo"
                           aria-label={`Ver detalhes de ${agent.name}`}
                         >
-                          <Eye className="w-4 h-4" strokeWidth={2} />
+                          <Eye className="w-4 h-4 text-[#081940] relative z-10" strokeWidth={2.2} />
                         </button>
 
                         <button
                           type="button"
                           onClick={() => downloadMd(agent)}
-                          className="min-h-[38px] min-w-[38px] p-2 rounded-full bg-slate-100 dark:bg-slate-900 hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors cursor-pointer flex items-center justify-center"
+                          className="glossy-pill glossy-pill-white h-9 w-9 p-0"
                           title="Baixar arquivo .md"
                           aria-label={`Baixar ${agent.fileName}`}
                         >
-                          <Download className="w-4 h-4" strokeWidth={2} />
+                          <Download className="w-4 h-4 text-[#081940] relative z-10" strokeWidth={2.2} />
                         </button>
 
                         <GlassCapsuleButton
-                          variant="cyan"
+                          variant={copiedId === agent.name ? 'emerald' : 'blue'}
                           size="sm"
-                          withOuterShell={false}
                           onClick={() => copyToClipboard(agent.chatCommand, agent.name)}
                           icon={
                             copiedId === agent.name ? (
-                              <Check className="w-3.5 h-3.5 text-white" strokeWidth={2.2} />
+                              <Check className="w-3.5 h-3.5" strokeWidth={2.5} />
                             ) : (
-                              <Copy className="w-3.5 h-3.5" strokeWidth={2} />
+                              <Copy className="w-3.5 h-3.5" strokeWidth={2.2} />
                             )
                           }
                         >
@@ -2196,44 +2380,71 @@ export default function HomePage() {
             </div>
           )}
         </section>
-      </div>
+      </main>
 
-      {/* FLOATING AKIOM WALL DOCK PER DESIGNER AKIOM */}
-      <AkiomWallDock
-        activeSection={activeTab === 'all' ? 'catalog' : activeTab}
-        onSelectSection={(sec) => {
-          if (sec === 'catalog') setActiveTab('all');
-          if (sec === 'upload') setActiveTab('upload');
-          if (sec === 'github') setActiveTab('github');
-          window.scrollTo({ top: sec === 'catalog' ? 450 : 250, behavior: 'smooth' });
-        }}
-        onOpenNeon={() => setShowNeonModal(true)}
-        onOpenMcp={() => setShowMcpModal(true)}
-        isDark={isDark}
-        onToggleTheme={toggleTheme}
-        dbConnected={dbConnected}
-        agentCount={agents.length}
-      />
+      {/* RODAPÉ EXECUTIVO (AppFooter DesignerOrbital) */}
+      <footer className="border-t border-white/75 bg-white/45 backdrop-blur-md py-5 text-xs text-[#52658B] mt-8">
+        <div className="max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-2 text-center sm:text-left">
+          <span className="font-heading font-bold text-[#081940]">
+            Antigravity Hub &middot; Icy Daylight Executive &amp; Frosted Orbital Glass
+          </span>
+          <div className="flex flex-wrap items-center justify-center gap-3 font-semibold">
+            <button
+              type="button"
+              onClick={() => setShowMcpModal(true)}
+              className="hover:text-[#2563EB] transition-colors cursor-pointer whitespace-nowrap"
+            >
+              Endpoint MCP
+            </button>
+            <span aria-hidden="true">&middot;</span>
+            <button
+              type="button"
+              onClick={() => setShowNeonModal(true)}
+              className="hover:text-[#2563EB] transition-colors cursor-pointer whitespace-nowrap"
+            >
+              Diagnóstico Neon
+            </button>
+            <span aria-hidden="true">&middot;</span>
+            <a
+              href="https://github.com/Mauthope/antigravity-hub"
+              target="_blank"
+              rel="noreferrer"
+              className="hover:text-[#2563EB] transition-colors whitespace-nowrap"
+            >
+              GitHub (MIT)
+            </a>
+          </div>
+        </div>
+      </footer>
 
-      {/* MARKDOWN PREVIEW MODAL */}
+      {/* MODAL: PREVIEW DE MARKDOWN (Bottom-Sheet Mobile + Chrome Card Desktop) */}
       {previewAgent && (
-        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="glow-card max-w-3xl w-full p-6 sm:p-8 space-y-4 shadow-2xl flex flex-col max-h-[88vh]">
-            <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
-              <div className="space-y-1.5 min-w-0">
+        <div
+          className="fixed inset-0 z-50 bg-[#061438]/45 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => setPreviewAgent(null)}
+        >
+          <div
+            className="chrome-card w-full sm:max-w-3xl rounded-t-2xl sm:rounded-[26px] p-5 sm:p-6 bg-white/95 max-h-[92vh] flex flex-col gap-4 overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 pb-3 border-b border-[#0B1B3F]/10">
+              <div className="space-y-1.5 min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="font-heading font-extrabold text-lg text-slate-900 dark:text-white leading-snug">
+                  <h3 className="font-heading font-extrabold text-base sm:text-lg text-[#081940] leading-snug">
                     {previewAgent.title}
                   </h3>
-                  <span className="font-mono text-xs font-bold px-2.5 py-0.5 rounded-full bg-cyan-500/10 text-cyan-700 dark:text-cyan-300 border border-cyan-500/25">
+                  <span className="font-mono text-xs font-bold px-2.5 py-0.5 rounded-full bg-blue-600/10 text-[#1D4ED8] border border-blue-400/35 whitespace-nowrap">
                     {previewAgent.chatCommand}
                   </span>
                 </div>
+
                 <div className="flex flex-wrap items-center gap-2 text-xs">
                   {(() => {
                     const meta = getCategoryMeta(previewAgent.category);
                     return (
-                      <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-heading font-bold border ${meta.badgeClass}`}>
+                      <span
+                        className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-heading font-extrabold border whitespace-nowrap ${meta.badgeClass}`}
+                      >
                         {meta.icon}
                         <span>{meta.label}</span>
                       </span>
@@ -2243,7 +2454,7 @@ export default function HomePage() {
                     value={previewAgent.category || 'general'}
                     onChange={(e) => handleUpdateCategory(previewAgent.name, e.target.value)}
                     aria-label="Alterar categoria"
-                    className="px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs font-heading font-bold cursor-pointer"
+                    className="glass-input h-8 px-2.5 rounded-full text-xs font-heading font-bold text-[#081940] cursor-pointer"
                   >
                     {AGENT_CATEGORIES.map((c) => (
                       <option key={c.id} value={c.id}>
@@ -2251,33 +2462,32 @@ export default function HomePage() {
                       </option>
                     ))}
                   </select>
-                  <span className="text-[11px] font-mono text-slate-500">
+                  <span className="text-[11px] font-mono text-[#52658B]">
                     {previewAgent.fileName}
                   </span>
                   {previewAgent.license && (
-                    <span className="px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20 text-[10px] font-mono font-bold">
+                    <span className="px-2 py-0.5 rounded-full bg-teal-500/12 text-teal-900 border border-teal-400/45 text-[10px] font-mono font-bold whitespace-nowrap">
                       {previewAgent.license}
                     </span>
                   )}
                 </div>
 
-                {/* Criador e Repositório no modal */}
-                <div className="flex flex-wrap items-center gap-3 pt-1 text-xs text-slate-600 dark:text-slate-400">
+                <div className="flex flex-wrap items-center gap-3 pt-1 text-xs text-[#4B5D82]">
                   <span className="inline-flex items-center gap-1.5">
-                    <UserCheck className="w-3.5 h-3.5 text-indigo-500" strokeWidth={2} />
+                    <UserCheck className="w-3.5 h-3.5 text-[#2563EB] shrink-0" strokeWidth={2.2} />
                     <span>Criado por:</span>
                     {previewAgent.authorUrl || previewAgent.sourceUrl ? (
                       <a
                         href={previewAgent.authorUrl || previewAgent.sourceUrl || '#'}
                         target="_blank"
                         rel="noreferrer"
-                        className="font-heading font-bold text-indigo-600 dark:text-indigo-400 hover:underline inline-flex items-center gap-1"
+                        className="font-heading font-bold text-[#1D4ED8] hover:underline inline-flex items-center gap-1"
                       >
                         {previewAgent.author || 'Ver criador'}
-                        <ExternalLink className="w-3 h-3" strokeWidth={2} />
+                        <ExternalLink className="w-3 h-3 shrink-0" strokeWidth={2.2} />
                       </a>
                     ) : (
-                      <strong className="font-heading text-slate-800 dark:text-slate-200">
+                      <strong className="font-heading text-[#081940]">
                         {previewAgent.author || 'Autor local'}
                       </strong>
                     )}
@@ -2287,362 +2497,456 @@ export default function HomePage() {
                       href={previewAgent.sourceUrl}
                       target="_blank"
                       rel="noreferrer"
-                      className="inline-flex items-center gap-1 text-cyan-600 dark:text-cyan-400 hover:underline font-heading font-bold"
+                      className="inline-flex items-center gap-1 text-[#0284C7] hover:underline font-heading font-bold"
                     >
                       Repositório Original
-                      <ExternalLink className="w-3 h-3" strokeWidth={2} />
+                      <ExternalLink className="w-3 h-3 shrink-0" strokeWidth={2.2} />
                     </a>
                   )}
                 </div>
               </div>
+
               <button
                 type="button"
                 onClick={() => setPreviewAgent(null)}
-                className="text-slate-400 hover:text-slate-600 dark:hover:text-white transition-colors cursor-pointer p-1"
-                aria-label="Fechar"
+                className="glossy-pill glossy-pill-white min-h-[44px] min-w-[44px] p-0 shrink-0"
+                aria-label="Fechar pré-visualização"
               >
-                <X className="w-5 h-5" strokeWidth={2} />
+                <X className="w-5 h-5 text-[#081940] relative z-10" strokeWidth={2.2} />
               </button>
             </div>
 
-            {/* Resumo útil em pt-BR no topo do modal */}
-            <div className="p-4 rounded-2xl bg-cyan-500/5 border border-cyan-500/20 space-y-2 text-xs sm:text-sm">
-              <p className="text-slate-800 dark:text-slate-100 leading-relaxed">
-                <strong className="font-heading font-bold text-cyan-700 dark:text-cyan-400">
+            <div className="glass-cell p-4 rounded-2xl space-y-2 text-xs sm:text-sm">
+              <p className="text-[#0B1B3F] leading-relaxed">
+                <strong className="font-heading font-extrabold text-[#0369A1]">
                   Para que serve:{' '}
                 </strong>
                 {previewAgent.whatItDoes}
               </p>
-              <p className="text-slate-700 dark:text-slate-300 leading-relaxed">
-                <strong className="font-heading font-bold text-amber-600 dark:text-amber-400">
+              <p className="text-[#4B5D82] leading-relaxed">
+                <strong className="font-heading font-extrabold text-[#B45309]">
                   Quando usar:{' '}
                 </strong>
                 {previewAgent.whenToUse}
               </p>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-4 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-mono text-xs text-slate-800 dark:text-slate-300 whitespace-pre-wrap leading-relaxed custom-scrollbar">
+            <div className="flex-1 min-h-[180px] overflow-y-auto overscroll-contain p-4 rounded-2xl bg-[#F6F9FE] border border-[#C4D5F2]/80 font-mono text-xs text-[#0B1B3F] whitespace-pre-wrap leading-relaxed custom-scrollbar">
               {previewAgent.content}
             </div>
 
-            <div className="flex flex-wrap justify-between items-center gap-3 pt-2">
+            <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2 pt-3 border-t border-[#0B1B3F]/10">
               <button
                 type="button"
                 onClick={() => handleEnrichAgents({ names: [previewAgent.name], force: true })}
                 disabled={isEnriching}
-                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 border border-indigo-500/25 text-xs font-heading font-bold transition-colors cursor-pointer disabled:opacity-50"
+                className="glossy-pill glossy-pill-violet min-h-[44px] px-4 text-xs gap-1.5 w-full sm:w-auto"
               >
                 <RefreshCw
-                  className={`w-3.5 h-3.5 ${isEnriching ? 'animate-spin' : ''}`}
-                  strokeWidth={2}
+                  className={`w-3.5 h-3.5 shrink-0 relative z-10 ${isEnriching ? 'animate-spin' : ''}`}
+                  strokeWidth={2.2}
                 />
-                {isEnriching ? 'Pesquisando...' : 'Pesquisar e Atualizar Info'}
+                <span className="relative z-10 whitespace-nowrap">
+                  {isEnriching ? 'Pesquisando...' : 'Atualizar Info'}
+                </span>
               </button>
 
-              <div className="flex flex-wrap justify-end gap-3">
+              <div className="flex flex-col-reverse sm:flex-row sm:items-center gap-2">
                 <button
                   type="button"
                   onClick={() => downloadMd(previewAgent)}
-                  className="px-5 py-2.5 rounded-full bg-slate-100 dark:bg-slate-900 hover:bg-slate-200 dark:hover:bg-slate-800 text-xs font-heading font-bold text-slate-800 dark:text-slate-200 transition-colors cursor-pointer"
+                  className="glossy-pill glossy-pill-white min-h-[44px] px-4 text-xs gap-1.5 w-full sm:w-auto"
                 >
-                  Baixar `.md`
+                  <Download className="w-3.5 h-3.5 shrink-0 relative z-10" strokeWidth={2.2} />
+                  <span className="relative z-10 whitespace-nowrap">Baixar .md</span>
                 </button>
-                <GlassCapsuleButton
-                  variant="cyan"
-                  size="md"
+                <button
+                  type="button"
                   onClick={() => {
                     copyToClipboard(previewAgent.content, 'modal');
                     setPreviewAgent(null);
                   }}
-                  icon={<Copy className="w-4 h-4" strokeWidth={2} />}
+                  className="glossy-pill glossy-pill-blue min-h-[44px] px-5 text-xs gap-1.5 w-full sm:w-auto"
                 >
-                  Copiar Markdown Completo
-                </GlassCapsuleButton>
+                  <Copy className="w-3.5 h-3.5 shrink-0 relative z-10" strokeWidth={2.2} />
+                  <span className="relative z-10 whitespace-nowrap">Copiar Markdown</span>
+                </button>
               </div>
             </div>
           </div>
         </div>
       )}
 
-      {/* NEON DATABASE DIAGNOSTIC & SYNC MODAL */}
+      {/* MODAL: DIAGNÓSTICO NEON POSTGRESQL */}
       {showNeonModal && (
-        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="glow-card max-w-2xl w-full p-6 sm:p-8 space-y-6 shadow-2xl flex flex-col max-h-[90vh] overflow-y-auto custom-scrollbar">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-2xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 flex items-center justify-center">
-                  <Database className="w-5 h-5" strokeWidth={2} />
+        <div
+          className="fixed inset-0 z-50 bg-[#061438]/45 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => setShowNeonModal(false)}
+        >
+          <div
+            className="chrome-card w-full sm:max-w-2xl rounded-t-2xl sm:rounded-[26px] p-5 sm:p-6 bg-white/95 max-h-[92vh] overflow-y-auto overscroll-contain custom-scrollbar space-y-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 pb-3 border-b border-[#0B1B3F]/10">
+              <div className="flex items-center gap-3 min-w-0">
+                <div
+                  className="w-10 h-10 rounded-2xl shrink-0 text-white ring-2 ring-white/80 flex items-center justify-center shadow-[0_10px_22px_-6px_rgba(13,148,136,0.45)]"
+                  style={{
+                    background: 'linear-gradient(135deg, #0F766E 0%, #0D9488 55%, #2DD4BF 100%)',
+                  }}
+                >
+                  <Database className="w-5 h-5" strokeWidth={2.2} />
                 </div>
-                <div>
-                  <h3 className="font-heading font-bold text-lg text-slate-900 dark:text-white">
-                    Diagnostico Neon PostgreSQL (agents_mpg)
+                <div className="min-w-0">
+                  <h3 className="font-heading font-extrabold text-base sm:text-lg text-[#081940] truncate">
+                    Diagnóstico Neon PostgreSQL
                   </h3>
-                  <span className="text-xs text-slate-500">
-                    Inspecao em tempo real da conexao, tabela e registros
+                  <span className="text-xs font-semibold text-[#52658B] block truncate">
+                    Inspeção em tempo real da conexão, tabela e registros
                   </span>
                 </div>
               </div>
               <button
+                type="button"
                 onClick={() => setShowNeonModal(false)}
-                className="text-slate-400 hover:text-slate-600 dark:hover:text-white transition-colors cursor-pointer"
+                className="glossy-pill glossy-pill-white min-h-[44px] min-w-[44px] p-0 shrink-0"
+                aria-label="Fechar diagnóstico Neon"
               >
-                <X className="w-5 h-5" strokeWidth={2} />
+                <X className="w-5 h-5 text-[#081940] relative z-10" strokeWidth={2.2} />
               </button>
             </div>
 
-            {/* Live Status Card */}
             <div
               className={`p-4 rounded-2xl border text-xs space-y-3 ${
                 dbConnected
-                  ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-900 dark:text-emerald-200'
+                  ? 'bg-emerald-50/90 border-emerald-200 text-emerald-950'
                   : hasDbError
-                  ? 'bg-red-500/10 border-red-500/30 text-red-900 dark:text-red-200'
-                  : 'bg-amber-500/10 border-amber-500/25 text-amber-900 dark:text-amber-200'
+                  ? 'bg-rose-50/90 border-rose-200 text-rose-950'
+                  : 'bg-amber-50/90 border-amber-200 text-amber-950'
               }`}
             >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2 font-heading font-bold text-sm">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-2 font-heading font-extrabold text-sm">
                   {dbConnected ? (
                     <>
-                      <CheckCircle2 className="w-4 h-4 text-emerald-500" strokeWidth={2} />
-                      Conectado ao Neon PostgreSQL
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" strokeWidth={2.2} />
+                      <span>Conectado ao Neon PostgreSQL</span>
                     </>
                   ) : hasDbError ? (
                     <>
-                      <AlertTriangle className="w-4 h-4 text-red-500" strokeWidth={2} />
-                      Variavel Detectada, porem Falha na Conexao SQL
+                      <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" strokeWidth={2.2} />
+                      <span>Falha na Conexão SQL</span>
                     </>
                   ) : (
                     <>
-                      <Database className="w-4 h-4 text-amber-500" strokeWidth={2} />
-                      Variavel DATABASE_URL Nao Encontrada neste Deploy
+                      <Database className="w-4 h-4 text-amber-600 shrink-0" strokeWidth={2.2} />
+                      <span>DATABASE_URL Não Detectada</span>
                     </>
                   )}
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
                   <button
+                    type="button"
                     onClick={() => checkNeonStatus(false)}
                     disabled={isCheckingDb || isSyncingDb}
-                    className="px-3 py-1.5 rounded-full bg-slate-100 dark:bg-slate-900 border border-slate-300 dark:border-slate-800 text-[11px] font-heading font-bold flex items-center gap-1.5 hover:border-cyan-500 transition-colors cursor-pointer text-slate-800 dark:text-slate-200"
+                    className="glossy-pill glossy-pill-white h-9 px-3 text-xs gap-1.5"
                   >
                     <RefreshCw
-                      className={`w-3 h-3 ${isCheckingDb ? 'animate-spin' : ''}`}
-                      strokeWidth={2}
+                      className={`w-3.5 h-3.5 shrink-0 relative z-10 ${isCheckingDb ? 'animate-spin' : ''}`}
+                      strokeWidth={2.2}
                     />
-                    {isCheckingDb ? 'Testando...' : 'Testar Conexao'}
+                    <span className="relative z-10 whitespace-nowrap">
+                      {isCheckingDb ? 'Testando...' : 'Testar'}
+                    </span>
                   </button>
 
                   <button
+                    type="button"
                     onClick={handleForceInitAndSync}
                     disabled={isSyncingDb || isCheckingDb}
-                    className="px-3 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-heading font-bold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
+                    className="glossy-pill glossy-pill-emerald h-9 px-3 text-xs gap-1.5"
                   >
                     <Database
-                      className={`w-3 h-3 ${isSyncingDb ? 'animate-pulse' : ''}`}
-                      strokeWidth={2}
+                      className={`w-3.5 h-3.5 shrink-0 relative z-10 ${isSyncingDb ? 'animate-pulse' : ''}`}
+                      strokeWidth={2.2}
                     />
-                    {isSyncingDb ? 'Sincronizando...' : 'Criar Tabela & Sincronizar'}
+                    <span className="relative z-10 whitespace-nowrap">
+                      {isSyncingDb ? 'Sincronizando...' : 'Sincronizar'}
+                    </span>
                   </button>
                 </div>
               </div>
 
-              {dbDetails?.message && <p className="text-xs opacity-90">{dbDetails.message}</p>}
+              {dbDetails?.message && <p className="text-xs font-medium">{dbDetails.message}</p>}
 
               {dbDetails?.error && (
-                <div className="p-3 rounded-xl bg-red-950/40 border border-red-500/40 font-mono text-[11px] text-red-200 break-all">
-                  <strong>Detalhe Tecnico do Erro:</strong> {dbDetails.error}
+                <div className="p-3 rounded-xl bg-rose-100 border border-rose-300 font-mono text-[11px] text-rose-900 break-all">
+                  <strong>Detalhe Técnico:</strong> {dbDetails.error}
                 </div>
               )}
 
-              {/* Live Telemetry Grid */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 font-mono text-[11px]">
-                <div className="p-2.5 rounded-xl bg-white/60 dark:bg-slate-950/60 border border-slate-200/60 dark:border-slate-800/80">
-                  <span className="block text-[10px] uppercase font-sans font-bold opacity-70">
-                    Variavel Lida
+                <div className="glass-cell p-2.5 rounded-xl min-w-0">
+                  <span className="block text-[10px] uppercase font-sans font-extrabold text-[#52658B]">
+                    Variável
                   </span>
-                  <span className="font-bold">{dbDetails?.envVarName || 'Nenhuma'}</span>
-                </div>
-                <div className="p-2.5 rounded-xl bg-white/60 dark:bg-slate-950/60 border border-slate-200/60 dark:border-slate-800/80">
-                  <span className="block text-[10px] uppercase font-sans font-bold opacity-70">
-                    Database Alvo
+                  <span className="font-bold text-[#081940] truncate block">
+                    {dbDetails?.envVarName || 'Nenhuma'}
                   </span>
-                  <span className="font-bold">{dbDetails?.databaseName || '—'}</span>
                 </div>
-                <div className="p-2.5 rounded-xl bg-white/60 dark:bg-slate-950/60 border border-slate-200/60 dark:border-slate-800/80">
-                  <span className="block text-[10px] uppercase font-sans font-bold opacity-70">
+                <div className="glass-cell p-2.5 rounded-xl min-w-0">
+                  <span className="block text-[10px] uppercase font-sans font-extrabold text-[#52658B]">
+                    Database
+                  </span>
+                  <span className="font-bold text-[#081940] truncate block">
+                    {dbDetails?.databaseName || '—'}
+                  </span>
+                </div>
+                <div className="glass-cell p-2.5 rounded-xl min-w-0">
+                  <span className="block text-[10px] uppercase font-sans font-extrabold text-[#52658B]">
                     Tabela agents
                   </span>
-                  <span className="font-bold">
-                    {dbDetails?.tableExists ? 'Criada (OK)' : 'Nao verificada'}
+                  <span className="font-bold text-[#081940] truncate block">
+                    {dbDetails?.tableExists ? 'Criada (OK)' : 'Pendente'}
                   </span>
                 </div>
-                <div className="p-2.5 rounded-xl bg-white/60 dark:bg-slate-950/60 border border-slate-200/60 dark:border-slate-800/80">
-                  <span className="block text-[10px] uppercase font-sans font-bold opacity-70">
-                    Linhas no Neon
+                <div className="glass-cell p-2.5 rounded-xl min-w-0">
+                  <span className="block text-[10px] uppercase font-sans font-extrabold text-[#52658B]">
+                    Registros
                   </span>
-                  <span className="font-bold">{dbDetails?.agentCount ?? 0}</span>
+                  <span className="font-bold text-[#081940] tabular-nums lining-nums">
+                    {dbDetails?.agentCount ?? 0}
+                  </span>
                 </div>
               </div>
+
               {dbDetails?.host && (
-                <p className="text-[11px] font-mono opacity-80">Host conectado: {dbDetails.host}</p>
+                <p className="text-[11px] font-mono text-[#4B5D82] truncate">
+                  Host: {dbDetails.host}
+                </p>
               )}
             </div>
 
-            {/* Important Note about Neon Database Dropdown vs Project Name */}
-            <div className="p-3.5 rounded-2xl bg-cyan-500/10 border border-cyan-500/25 text-xs text-slate-700 dark:text-slate-300 space-y-1">
-              <span className="font-heading font-bold text-cyan-700 dark:text-cyan-400 block">
-                Dica Importante ao Conferir a Tabela no Painel da Neon:
+            <div className="projection-surface p-3.5 text-xs text-[#312E81] space-y-1">
+              <span className="font-heading font-extrabold text-[#4C1D95] block">
+                Dica ao conferir a tabela no painel da Neon
               </span>
               <p className="leading-relaxed">
-                No Neon, o <strong>Projeto</strong> chama-se <code className="font-mono font-bold">agents_mpg</code>, mas o nome padrao do <strong>Database</strong> dentro dele geralmente e <code className="font-mono font-bold">neondb</code> (veja o campo <strong>Database Alvo</strong> acima). Na aba <strong>Tables</strong> da Neon, selecione exatamente esse Database e a branch <code className="font-mono">main</code> para visualizar a tabela <code className="font-mono font-bold">agents</code>.
+                No Neon, o projeto pode se chamar <code className="font-mono font-bold">agents_mpg</code>, enquanto o database padrão é{' '}
+                <code className="font-mono font-bold">neondb</code>. Selecione exatamente o Database indicado acima na aba{' '}
+                <strong>Tables</strong>.
               </p>
             </div>
 
-            {/* Step-by-Step Instructions */}
-            <div className="space-y-4 text-xs text-slate-700 dark:text-slate-300">
-              <h4 className="font-heading font-bold text-sm text-slate-900 dark:text-white">
-                Como Ativar ou Corrigir na Vercel em 3 Passos:
+            <div className="space-y-2.5 text-xs text-[#4B5D82]">
+              <h4 className="font-heading font-extrabold text-sm text-[#081940]">
+                Configuração na Vercel em 3 Passos
               </h4>
-
-              <div className="space-y-3">
-                <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1">
-                  <span className="font-heading font-bold text-cyan-600 dark:text-cyan-400 block">
-                    1. Copie a Connection String no Neon
-                  </span>
-                  <p className="text-slate-600 dark:text-slate-400">
-                    Abra o projeto <strong className="text-slate-800 dark:text-white">agents_mpg</strong> no Neon, clique em <strong>Connect</strong> e copie a URL <code className="font-mono text-cyan-600 dark:text-cyan-300">postgresql://...</code> (mesmo que venha com <code className="font-mono">psql &apos;...&apos;</code>, o Hub limpa automaticamente).
-                  </p>
-                </div>
-
-                <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1">
-                  <span className="font-heading font-bold text-cyan-600 dark:text-cyan-400 block">
-                    2. Salve em Environment Variables na Vercel
-                  </span>
-                  <p className="text-slate-600 dark:text-slate-400">
-                    Acesse <strong className="text-slate-800 dark:text-white">Seu Projeto na Vercel &gt; Settings &gt; Environment Variables</strong> e adicione <code className="font-mono font-bold text-emerald-600 dark:text-emerald-400">DATABASE_URL</code> (ou conecte via aba <strong>Storage</strong> — variaveis como <code className="font-mono">AGENTS_MPG_DATABASE_URL</code> tambem sao reconhecidas automaticamente).
-                  </p>
-                </div>
-
-                <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1">
-                  <span className="font-heading font-bold text-cyan-600 dark:text-cyan-400 block">
-                    3. Faca Redeploy e Clique em &quot;Criar Tabela &amp; Sincronizar&quot;
-                  </span>
-                  <p className="text-slate-600 dark:text-slate-400">
-                    Variaveis adicionadas na Vercel so entram em vigor apos um <strong className="text-slate-800 dark:text-white">Redeploy</strong> (aba Deployments &gt; Redeploy). Assim que o deploy concluir, abra esta janela e clique em <strong>Criar Tabela &amp; Sincronizar</strong>.
-                  </p>
-                </div>
+              <div className="glass-cell p-3.5 rounded-xl space-y-1">
+                <span className="font-heading font-extrabold text-[#0369A1] block">
+                  1. Copie a Connection String no Neon
+                </span>
+                <p>
+                  Abra o projeto no Neon, clique em <strong>Connect</strong> e copie a URL{' '}
+                  <code className="font-mono font-bold text-[#2563EB]">postgresql://...</code>.
+                </p>
               </div>
-            </div>
-
-            <div className="flex justify-end pt-2 border-t border-slate-200 dark:border-slate-800">
-              <GlassCapsuleButton
-                variant="cyan"
-                size="md"
-                onClick={() => setShowNeonModal(false)}
-              >
-                Fechar Diagnostico
-              </GlassCapsuleButton>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ANTIGRAVITY CHAT GUIDE MODAL */}
-      {showAntigravityGuide && (
-        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="glow-card max-w-2xl w-full p-6 sm:p-8 space-y-6 shadow-2xl flex flex-col max-h-[90vh] overflow-y-auto custom-scrollbar">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-2xl bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20 flex items-center justify-center">
-                  <Terminal className="w-5 h-5" strokeWidth={2} />
-                </div>
-                <div>
-                  <h3 className="font-heading font-bold text-lg text-slate-900 dark:text-white">
-                    Como Usar no Chat do Antigravity
-                  </h3>
-                  <span className="text-xs text-slate-500">Invocacao nativa em qualquer projeto</span>
-                </div>
+              <div className="glass-cell p-3.5 rounded-xl space-y-1">
+                <span className="font-heading font-extrabold text-[#0369A1] block">
+                  2. Salve em Environment Variables na Vercel
+                </span>
+                <p>
+                  Em <strong>Settings &gt; Environment Variables</strong>, adicione{' '}
+                  <code className="font-mono font-bold text-[#0F766E]">DATABASE_URL</code>.
+                </p>
               </div>
-              <button
-                onClick={() => setShowAntigravityGuide(false)}
-                className="text-slate-400 hover:text-slate-600 dark:hover:text-white transition-colors cursor-pointer"
-              >
-                <X className="w-5 h-5" strokeWidth={2} />
-              </button>
-            </div>
-
-            <div className="space-y-4 text-xs text-slate-700 dark:text-slate-300">
-              <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2">
-                <h4 className="font-heading font-bold text-sm text-slate-900 dark:text-white">
-                  Conexao Oficial via Servidor MCP
-                </h4>
-                <p className="text-slate-600 dark:text-slate-400 leading-relaxed">
-                  Conecte o Antigravity Hub como servidor MCP para listar, ler e salvar agentes diretamente da conversa.
+              <div className="glass-cell p-3.5 rounded-xl space-y-1">
+                <span className="font-heading font-extrabold text-[#0369A1] block">
+                  3. Faça Redeploy e clique em Sincronizar
+                </span>
+                <p>
+                  Após concluir o Redeploy na Vercel, clique em <strong>Sincronizar</strong> acima para validar a tabela <code className="font-mono font-bold">agents</code>.
                 </p>
               </div>
             </div>
 
-            <div className="flex justify-end pt-2 border-t border-slate-200 dark:border-slate-800">
-              <GlassCapsuleButton
-                variant="cyan"
-                size="md"
-                onClick={() => setShowAntigravityGuide(false)}
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-3 border-t border-[#0B1B3F]/10">
+              <button
+                type="button"
+                onClick={() => setShowNeonModal(false)}
+                className="glossy-pill glossy-pill-blue min-h-[44px] px-5 text-xs w-full sm:w-auto"
               >
-                Pronto para Usar
-              </GlassCapsuleButton>
+                Fechar Diagnóstico
+              </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* MCP SERVER CONNECTION MODAL */}
-      {showMcpModal && (
-        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="glow-card max-w-2xl w-full p-6 sm:p-8 space-y-6 shadow-2xl flex flex-col max-h-[90vh] overflow-y-auto custom-scrollbar">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-2xl bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20 flex items-center justify-center">
-                  <Cpu className="w-5 h-5" strokeWidth={2} />
+      {/* MODAL: GUIA DE GOVERNANÇA & CHAT */}
+      {showAntigravityGuide && (
+        <div
+          className="fixed inset-0 z-50 bg-[#061438]/45 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => setShowAntigravityGuide(false)}
+        >
+          <div
+            className="chrome-card w-full sm:max-w-xl rounded-t-2xl sm:rounded-[26px] p-5 sm:p-6 bg-white/95 max-h-[92vh] overflow-y-auto overscroll-contain custom-scrollbar space-y-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 pb-3 border-b border-[#0B1B3F]/10">
+              <div className="flex items-center gap-3 min-w-0">
+                <div
+                  className="w-10 h-10 rounded-2xl shrink-0 text-white ring-2 ring-white/80 flex items-center justify-center shadow-[0_10px_22px_-6px_rgba(15,43,123,0.45)]"
+                  style={{
+                    background: 'linear-gradient(135deg, #0F2B7B 0%, #2563EB 55%, #00D2FF 100%)',
+                  }}
+                >
+                  <Terminal className="w-5 h-5" strokeWidth={2.2} />
                 </div>
-                <div>
-                  <h3 className="font-heading font-bold text-lg text-slate-900 dark:text-white">
-                    Conectar ao Antigravity via MCP
+                <div className="min-w-0">
+                  <h3 className="font-heading font-extrabold text-base sm:text-lg text-[#081940] truncate">
+                    Governança &amp; Uso no Antigravity
                   </h3>
-                  <span className="text-xs text-slate-500">Padrao Model Context Protocol oficial</span>
+                  <span className="text-xs font-semibold text-[#52658B]">
+                    Política 0% Risco Legal e invocação via MCP
+                  </span>
                 </div>
               </div>
               <button
-                onClick={() => setShowMcpModal(false)}
-                className="text-slate-400 hover:text-slate-600 dark:hover:text-white transition-colors cursor-pointer"
+                type="button"
+                onClick={() => setShowAntigravityGuide(false)}
+                className="glossy-pill glossy-pill-white min-h-[44px] min-w-[44px] p-0 shrink-0"
+                aria-label="Fechar guia"
               >
-                <X className="w-5 h-5" strokeWidth={2} />
+                <X className="w-5 h-5 text-[#081940] relative z-10" strokeWidth={2.2} />
               </button>
             </div>
 
-            <div className="space-y-4 text-xs text-slate-700 dark:text-slate-300">
+            <div className="space-y-3 text-xs text-[#4B5D82]">
+              <div className="glass-cell p-4 rounded-2xl space-y-1.5">
+                <h4 className="font-heading font-extrabold text-sm text-[#081940]">
+                  Auditoria de Licenças (MIT &amp; Apache-2.0)
+                </h4>
+                <p className="leading-relaxed">
+                  Todo agente importado do GitHub passa por verificação automática da licença do repositório. Somente projetos sob <strong>MIT</strong> ou <strong>Apache-2.0</strong> são aceitos, eliminando risco jurídico no uso comercial.
+                </p>
+              </div>
+              <div className="glass-cell p-4 rounded-2xl space-y-1.5">
+                <h4 className="font-heading font-extrabold text-sm text-[#081940]">
+                  Invocação no Chat via MCP
+                </h4>
+                <p className="leading-relaxed">
+                  Com o plugin <code className="font-mono font-bold text-[#2563EB]">antigravity-hub</code> conectado, basta citar o agente (ex.: <code className="font-mono font-bold text-[#2563EB]">/designer-orbital</code>) que o Antigravity chama <code className="font-mono font-bold">get_agent</code> e aplica as diretrizes imediatamente.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-3 border-t border-[#0B1B3F]/10">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAntigravityGuide(false);
+                  setShowMcpModal(true);
+                }}
+                className="glossy-pill glossy-pill-violet min-h-[44px] px-4 text-xs w-full sm:w-auto"
+              >
+                Ver Config MCP
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowAntigravityGuide(false)}
+                className="glossy-pill glossy-pill-blue min-h-[44px] px-5 text-xs w-full sm:w-auto"
+              >
+                Entendido
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: CONEXÃO VIA SERVIDOR MCP */}
+      {showMcpModal && (
+        <div
+          className="fixed inset-0 z-50 bg-[#061438]/45 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => setShowMcpModal(false)}
+        >
+          <div
+            className="chrome-card w-full sm:max-w-2xl rounded-t-2xl sm:rounded-[26px] p-5 sm:p-6 bg-white/95 max-h-[92vh] overflow-y-auto overscroll-contain custom-scrollbar space-y-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 pb-3 border-b border-[#0B1B3F]/10">
+              <div className="flex items-center gap-3 min-w-0">
+                <div
+                  className="w-10 h-10 rounded-2xl shrink-0 text-white ring-2 ring-white/80 flex items-center justify-center shadow-[0_10px_22px_-6px_rgba(109,40,217,0.45)]"
+                  style={{
+                    background: 'linear-gradient(135deg, #4C1D95 0%, #6D28D9 55%, #A855F7 100%)',
+                  }}
+                >
+                  <Cpu className="w-5 h-5" strokeWidth={2.2} />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="font-heading font-extrabold text-base sm:text-lg text-[#081940] truncate">
+                    Conectar ao Antigravity via MCP
+                  </h3>
+                  <span className="text-xs font-semibold text-[#52658B]">
+                    Model Context Protocol oficial (HTTP Remoto &amp; Local)
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowMcpModal(false)}
+                className="glossy-pill glossy-pill-white min-h-[44px] min-w-[44px] p-0 shrink-0"
+                aria-label="Fechar modal MCP"
+              >
+                <X className="w-5 h-5 text-[#081940] relative z-10" strokeWidth={2.2} />
+              </button>
+            </div>
+
+            <div className="space-y-4 text-xs text-[#4B5D82]">
               <p className="leading-relaxed">
-                Ao instalar o Hub como servidor MCP, a IA do Antigravity ganha <strong>ferramentas nativas</strong> no chat para listar seus agentes, puxar instrucoes <code className="font-mono text-cyan-600 dark:text-cyan-400 font-bold">.md</code>, salvar agentes no Neon e importar do GitHub com auditoria de licenca.
+                Conecte o Hub como servidor MCP para que o Antigravity liste seus agentes, leia instruções{' '}
+                <code className="font-mono font-bold text-[#2563EB]">.md</code>, salve novos agentes no Neon e importe do GitHub com auditoria de licença.
               </p>
 
-              {/* SECTION: CONFIG SNIPPET */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="font-heading font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                    <FileText className="w-4 h-4 text-cyan-500" strokeWidth={2} />
-                    Configuracao em mcp_config.json (Manage MCP Servers &gt; View raw config):
+              {/* Endpoint Remoto Vercel */}
+              <div className="projection-surface p-4 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-heading font-extrabold text-[#4C1D95] text-xs">
+                    Endpoint HTTP Remoto (Recomendado)
                   </span>
                   <button
+                    type="button"
+                    onClick={() => copyToClipboard(REMOTE_MCP_ENDPOINT, 'mcp-url')}
+                    className="glossy-pill glossy-pill-violet h-8 px-3 text-[11px] gap-1"
+                  >
+                    <Copy className="w-3 h-3 shrink-0 relative z-10" strokeWidth={2.2} />
+                    <span className="relative z-10 whitespace-nowrap">
+                      {copiedId === 'mcp-url' ? 'Copiado' : 'Copiar URL'}
+                    </span>
+                  </button>
+                </div>
+                <code className="block p-2.5 rounded-xl bg-[#07163E] text-[#7DD3FC] font-mono text-[11px] break-all">
+                  {REMOTE_MCP_ENDPOINT}
+                </code>
+              </div>
+
+              {/* Config JSON */}
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-heading font-extrabold text-[#081940] flex items-center gap-1.5">
+                    <FileText className="w-4 h-4 text-[#2563EB] shrink-0" strokeWidth={2.2} />
+                    <span>Configuração em mcp_config.json</span>
+                  </span>
+                  <button
+                    type="button"
                     onClick={() => {
                       const snippet = JSON.stringify(
                         {
                           mcpServers: {
                             'antigravity-hub': {
-                              command: 'node',
-                              args: ['/caminho/para/antigravity-hub/dist/mcp-server/index.js'],
-                              env: {
-                                DATABASE_URL: 'sua-connection-string-do-neon',
-                              },
+                              url: REMOTE_MCP_ENDPOINT,
                             },
                           },
                         },
@@ -2651,115 +2955,93 @@ export default function HomePage() {
                       );
                       copyToClipboard(snippet, 'mcp-json');
                     }}
-                    className="text-[11px] font-heading font-bold text-cyan-600 dark:text-cyan-400 hover:underline flex items-center gap-1 cursor-pointer"
+                    className="glossy-pill glossy-pill-white h-8 px-3 text-[11px] gap-1"
                   >
-                    <Copy className="w-3 h-3" strokeWidth={2} />
-                    {copiedId === 'mcp-json' ? 'Copiado!' : 'Copiar JSON'}
+                    <Copy className="w-3 h-3 shrink-0 relative z-10" strokeWidth={2.2} />
+                    <span className="relative z-10 whitespace-nowrap">
+                      {copiedId === 'mcp-json' ? 'Copiado' : 'Copiar JSON'}
+                    </span>
                   </button>
                 </div>
-                <div className="p-3.5 rounded-2xl bg-slate-900 text-slate-200 font-mono text-[11px] leading-relaxed overflow-x-auto border border-slate-800">
+                <div className="p-3.5 rounded-2xl bg-[#07163E] text-sky-100 font-mono text-[11px] leading-relaxed overflow-x-auto border border-sky-400/20">
                   <pre>{`{
   "mcpServers": {
     "antigravity-hub": {
-      "command": "node",
-      "args": ["/caminho/para/antigravity-hub/dist/mcp-server/index.js"],
-      "env": {
-        "DATABASE_URL": "sua-connection-string-do-neon"
-      }
+      "url": "${REMOTE_MCP_ENDPOINT}"
     }
   }
 }`}</pre>
                 </div>
               </div>
 
-              {/* SECTION: 1-COMMAND INSTALL */}
-              <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="font-heading font-bold text-slate-900 dark:text-white">
-                    Instalacao em 1 Comando no Terminal:
+              {/* Instalação CLI */}
+              <div className="glass-cell p-4 rounded-2xl space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-heading font-extrabold text-[#081940]">
+                    Instalação Local via CLI (Opcional)
                   </span>
                   <button
+                    type="button"
                     onClick={() =>
                       copyToClipboard('node dist/cli/index.js mcp install --global', 'cli-cmd')
                     }
-                    className="text-[11px] font-heading font-bold text-cyan-600 dark:text-cyan-400 hover:underline flex items-center gap-1 cursor-pointer"
+                    className="glossy-pill glossy-pill-white h-8 px-3 text-[11px] gap-1"
                   >
-                    <Copy className="w-3 h-3" strokeWidth={2} />
-                    {copiedId === 'cli-cmd' ? 'Copiado!' : 'Copiar Comando'}
+                    <Copy className="w-3 h-3 shrink-0 relative z-10" strokeWidth={2.2} />
+                    <span className="relative z-10 whitespace-nowrap">
+                      {copiedId === 'cli-cmd' ? 'Copiado' : 'Copiar Comando'}
+                    </span>
                   </button>
                 </div>
-                <div className="p-2.5 rounded-xl bg-slate-900 text-cyan-300 font-mono text-[11px]">
+                <div className="p-2.5 rounded-xl bg-[#07163E] text-[#7DD3FC] font-mono text-[11px] overflow-x-auto">
                   node dist/cli/index.js mcp install --global
                 </div>
-                <p className="text-[11px] text-slate-500">
-                  Grava automaticamente em <code className="font-mono">.agents/mcp.json</code> e em{' '}
-                  <code className="font-mono">~/.gemini/config/mcp.json</code>.
-                </p>
               </div>
 
-              {/* SECTION: AVAILABLE MCP TOOLS */}
+              {/* Ferramentas MCP */}
               <div className="space-y-2">
-                <span className="font-heading font-bold text-slate-900 dark:text-white block">
-                  Ferramentas que o Antigravity passa a executar:
+                <span className="font-heading font-extrabold text-[#081940] block">
+                  Ferramentas Disponíveis no Protocolo MCP
                 </span>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
-                  <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
-                    <span className="font-mono font-bold text-cyan-600 dark:text-cyan-400 block">
-                      list_agents
-                    </span>
-                    <span className="text-slate-500">
+                  <div className="glass-cell p-3 rounded-xl">
+                    <span className="font-mono font-bold text-[#2563EB] block">list_agents</span>
+                    <span className="text-[#4B5D82]">
                       Lista todos os agentes salvos no Hub com resumo.
                     </span>
                   </div>
-                  <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
-                    <span className="font-mono font-bold text-cyan-600 dark:text-cyan-400 block">
-                      get_agent
-                    </span>
-                    <span className="text-slate-500">
-                      Obtem as instrucoes .md completas do agente.
+                  <div className="glass-cell p-3 rounded-xl">
+                    <span className="font-mono font-bold text-[#2563EB] block">get_agent</span>
+                    <span className="text-[#4B5D82]">
+                      Obtém as instruções .md completas do agente.
                     </span>
                   </div>
-                  <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
-                    <span className="font-mono font-bold text-cyan-600 dark:text-cyan-400 block">
-                      save_agent
-                    </span>
-                    <span className="text-slate-500">
-                      Salva novos agentes no Neon DB direto pelo chat.
+                  <div className="glass-cell p-3 rounded-xl">
+                    <span className="font-mono font-bold text-[#2563EB] block">save_agent</span>
+                    <span className="text-[#4B5D82]">
+                      Salva ou atualiza agentes no Neon direto pelo chat.
                     </span>
                   </div>
-                  <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
-                    <span className="font-mono font-bold text-cyan-600 dark:text-cyan-400 block">
+                  <div className="glass-cell p-3 rounded-xl">
+                    <span className="font-mono font-bold text-[#2563EB] block">
                       import_agent_github
                     </span>
-                    <span className="text-slate-500">
-                      Audita (so MIT/Apache-2.0) e importa do GitHub.
+                    <span className="text-[#4B5D82]">
+                      Audita (MIT/Apache-2.0) e importa do GitHub.
                     </span>
                   </div>
                 </div>
               </div>
-
-              {/* SECTION: HTTP ENDPOINT */}
-              <div className="p-3.5 rounded-2xl bg-indigo-500/10 border border-indigo-500/20 text-indigo-900 dark:text-indigo-200 space-y-1">
-                <span className="font-heading font-bold block">
-                  Conexao Remota na Nuvem (Vercel):
-                </span>
-                <p className="text-[11px] opacity-90">
-                  Voce tambem pode apontar qualquer cliente MCP para o endpoint HTTP da Vercel:
-                </p>
-                <code className="block p-2 rounded-lg bg-slate-900 text-indigo-300 font-mono text-[11px] break-all">
-                  https://[seu-projeto].vercel.app/api/mcp
-                </code>
-              </div>
             </div>
 
-            <div className="flex justify-end pt-2 border-t border-slate-200 dark:border-slate-800">
-              <GlassCapsuleButton
-                variant="cyan"
-                size="md"
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-3 border-t border-[#0B1B3F]/10">
+              <button
+                type="button"
                 onClick={() => setShowMcpModal(false)}
+                className="glossy-pill glossy-pill-blue min-h-[44px] px-5 text-xs w-full sm:w-auto"
               >
                 Concluir
-              </GlassCapsuleButton>
+              </button>
             </div>
           </div>
         </div>
